@@ -327,10 +327,13 @@ def sync(db, server, quiet=False):
     sp = os.path.join(os.path.dirname(db), "bom-sync-state.json")
     st = json.load(open(sp)) if os.path.exists(sp) else {"local": 0, "server": 0}
     t0 = ms(); out = dump(c, st["local"]); out["since"] = st["server"]
+    # A machine upgrading to 1.4.0 has already synced past the purchases it couldn't read yet,
+    # so ask the server for everything once. Safe: the newest edit of each row still wins.
+    if st.get("v", 1) < 2: out["since"] = 0
     back = post(server.rstrip("/") + "/api/sync", out)
     if "error" in back: sys.exit("server error: " + back["error"])
     with c: apply(c, back)
-    json.dump({"local": t0 - 2000, "server": back["now"] - 2000}, open(sp, "w"))
+    json.dump({"local": t0 - 2000, "server": back["now"] - 2000, "v": 2}, open(sp, "w"))
     K = ("projects", "parts", "notes", "attachments", "tombstones")
     n = tuple(len(out[k]) for k in K) + tuple(len(back.get(k, [])) for k in K)
     if not (quiet and not any(n)):
