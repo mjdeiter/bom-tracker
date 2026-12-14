@@ -27,7 +27,7 @@ Item names come from the seller's listing text. They are stored as plain data an
 import argparse, datetime, email, email.policy, email.utils, html, imaplib, os, re, sqlite3, sys, time
 from html.parser import HTMLParser
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 DEF_DB = os.path.expanduser("~/.local/share/bom-tracker/bom.db")
 CFG = os.path.expanduser("~/.config/bom-tracker")
 SENDER = "transaction@notice.aliexpress.com"
@@ -122,6 +122,9 @@ def parse_html(body):
             name = rows[i - 1][0]
             if QTY.match(name) or name.lower().startswith(("order total", "hi ", "thank")): continue
             variant = " ".join(cells[:-1]).strip()
+            # Some AliExpress emails leave their template text in place of the option
+            # (e.g. "$item.skuNew"). That isn't a real option, so store it as blank.
+            if variant.startswith("$"): variant = ""
             items.append({"name": full_name(name, p.alts), "variant": variant, "qty": int(m.group(1))})
         # The order total row:  ["Order total", "$20.35"]
         if cells[0].lower().startswith("order total"):

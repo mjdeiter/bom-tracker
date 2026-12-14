@@ -12,6 +12,10 @@ Pairs with `bom_web.py` 1.6.0.
   "Not used in a project"); the option moved to the end of the date line.
 - `bom-tracker --find-purchase` adds the projects as a last column.
 
+### Fixed
+- `purchases_import.py` 1.1.1: some emails put AliExpress template text (`$item.skuNew`) where the
+  option should be; it's now saved as blank, and the 12 rows that had it were cleaned up.
+
 ### How the matching works
 - AliExpress emails don't say what a part is for, so items are matched by model number: a word
   of 4+ characters with both letters and digits (`MAX30102`, `N16R8`, `004T`), plus two
