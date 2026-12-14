@@ -38,7 +38,10 @@ Data: `~/.local/share/bom-tracker/bom.db`. 1.9.0 adds a `purchases` table (backu
 - ELITEBOOK: source ~/Projects/bom-tracker (git, GitHub mjdeiter/bom-tracker).
 - Dell 3390 (Devuan): separate copy at ~/Projects/bom-tracker with its own db
   (copied 2026-12-13, not synced). Rebuilt with each release by copying bom_tracker.cpp.
-- MacBook Air: see below.
+  On 1.9.0 since 2026-12-14; its Purchases list is empty because its db doesn't sync.
+- MacBook Air: git clone at ~/Projects/bom-tracker, `./build.sh` makes BOM Tracker.app.
+  Syncs with ELITEBOOK via launchd agent com.matt.bom-sync (`bom_web.py sync --watch`,
+  log ~/.local/share/bom-tracker/sync.log). On 1.9.0 with all purchases since 2026-12-14.
 
 ## Testing notes
 - Search logic is shared by the window and `--find-pn`, so the CLI tests it headlessly.
