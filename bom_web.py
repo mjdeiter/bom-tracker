@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """bom_web.py - BOM Tracker web UI + sync companion (works alongside the C++ app)
-Version: 1.2.0
+Version: 1.5.0
 Changelog:
+  1.5.0 (2026-12-14) 'pull-purchases' copies only purchases from the server (new /api/purchases),
+        for a machine like the Dell that keeps its own projects. Leaves everything else alone.
+  1.4.0 (2026-12-14) Purchases (AliExpress order emails) in sync and /api/data; Bought tab;
+        Find # shows "Already bought" matches; one-time full pull after upgrading.
+  1.3.0 (2026-12-13) Find # tab: part number search across all projects.
   1.2.0 (2026-10-07) Shop notes and blueprints. Per-project notes (title, type, body) with file
         attachments (photos, PDFs, drawings; up to 15 MB each) that sync like parts. New Notes tab
         on the phone page with upload from the camera or file picker. The /api/version token and
@@ -18,11 +23,12 @@ Usage:
   bom_web.py serve [--host 100.64.0.2] [--port 8787] [--db PATH]
   bom_web.py sync  [--server http://100.64.0.2:8787] [--db PATH]
   bom_web.py migrate [--db PATH]
+  bom_web.py pull-purchases [--server http://100.64.0.2:8787] [--db PATH]   # purchases only
 """
 import argparse, base64, json, mimetypes, os, sqlite3, sys, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 DEF_DB = os.path.expanduser("~/.local/share/bom-tracker/bom.db")
 NOW = "CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)"
 ms = lambda: int(time.time() * 1000)
@@ -277,6 +283,12 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/version": return self.send({"token": token(c), "now": ms()})
             if u.path == "/api/sync":
                 return self.send(dump(c, int(qs.get("since", ["0"])[0])))
+            if u.path == "/api/purchases":         # purchases only, for machines that don't sync projects
+                since = int(qs.get("since", ["0"])[0])
+                return self.send({"now": ms(),
+                    "purchases": [dict(r) for r in c.execute("select uuid,%s,updated_at from purchases where updated_at>?"
+                                                              % ",".join(PURCH_COLS), (since,))],
+                    "deleted": [r[0] for r in c.execute("select uuid from tombstones where kind='purchase' and deleted_at>?", (since,))]})
             self.send({"error": "not found"}, 404)
         except Exception as e: self.send({"error": str(e)}, 500)
 
@@ -338,6 +350,38 @@ def sync(db, server, quiet=False):
     n = tuple(len(out[k]) for k in K) + tuple(len(back.get(k, [])) for k in K)
     if not (quiet and not any(n)):
         print("%s sync ok: sent %d/%d/%d/%d/%d, received %d/%d/%d/%d/%d (projects/parts/notes/files/deletes)" % ((time.strftime("%H:%M:%S"),) + n), flush=True)
+
+
+def pull_purchases(db, server):
+    """Copy purchases (and nothing else) from the server into this machine's database.
+    For a machine like the Dell that keeps its own projects and parts: only the purchases
+    table is touched, so its projects, parts and notes stay exactly as they are."""
+    c = sqlite3.connect(db, timeout=10)
+    c.execute("""create table if not exists purchases(
+        id integer primary key autoincrement, source text not null default 'AliExpress',
+        order_no text not null default '', order_date text not null default '',
+        item_name text not null default '', variant text not null default '',
+        quantity integer not null default 1, order_total real not null default 0,
+        currency text not null default 'USD', item_count integer not null default 1,
+        status text not null default '', uuid text, updated_at integer not null default 0)""")
+    c.execute("create unique index if not exists purchases_uuid on purchases(uuid)")
+    sp = os.path.join(os.path.dirname(db), "purchases-pull-state.json")   # when we last asked
+    since = json.load(open(sp))["server"] if os.path.exists(sp) else 0
+    d = get(server.rstrip("/") + "/api/purchases?since=%d" % since)
+    if "error" in d: sys.exit("server error: " + d["error"])
+    cols = PURCH_COLS + ("updated_at",)
+    with c:
+        for x in d["purchases"]:              # add new ones, update changed ones (newest wins)
+            c.execute("insert into purchases(uuid,%s) values(?%s) on conflict(uuid) do update set %s "
+                      "where excluded.updated_at > purchases.updated_at"
+                      % (",".join(cols), ",?" * len(cols), ",".join(k + "=excluded." + k for k in cols)),
+                      (x["uuid"],) + tuple(x[k] for k in cols))
+        for u in d["deleted"]:                # deleted on the server: delete here too
+            c.execute("delete from purchases where uuid=?", (u,))
+    json.dump({"server": d["now"] - 2000}, open(sp, "w"))
+    n = c.execute("select count(*) from purchases").fetchone()[0]; c.close()
+    print("%s purchases pulled: %d new or changed, %d deleted, %d total"
+          % (time.strftime("%Y-%m-%d %H:%M"), len(d["purchases"]), len(d["deleted"]), n), flush=True)
 
 
 def get(url):
@@ -493,7 +537,7 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!busy())l
 
 def main():
     ap = argparse.ArgumentParser(description="BOM Tracker web + sync v" + VERSION)
-    ap.add_argument("cmd", choices=["serve", "sync", "migrate"])
+    ap.add_argument("cmd", choices=["serve", "sync", "migrate", "pull-purchases"])
     ap.add_argument("--db", default=DEF_DB)
     ap.add_argument("--watch", action="store_true", help="with 'sync': keep running and sync on change")
     ap.add_argument("--host", default="100.64.0.2")
@@ -501,6 +545,7 @@ def main():
     ap.add_argument("--server", default="http://100.64.0.2:8787")
     a = ap.parse_args()
     if a.cmd == "sync": return watch(a.db, a.server) if a.watch else sync(a.db, a.server)
+    if a.cmd == "pull-purchases": return pull_purchases(a.db, a.server)   # purchases only, no migrate
     c = connect(a.db); migrate(c, a.db); c.close()
     if a.cmd == "migrate": return print("migrated", a.db)
     H.db = a.db

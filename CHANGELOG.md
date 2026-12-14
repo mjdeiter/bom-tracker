@@ -22,6 +22,9 @@ Pairs with `bom_web.py` 1.4.0 and `purchases_import.py` 1.1.0.
   **Already bought** matches on the Find # tab. Tap a purchase to open the order.
 - Purchases sync like everything else (new `purchases` table, tombstone kind `purchase`).
 
+- **`bom_web.py` 1.5.0** — `pull-purchases` copies only purchases from the server (new
+  `/api/purchases`), for a machine that keeps its own projects. The Dell runs it nightly at 3 AM.
+
 ### Limits
 - AliExpress cuts item names to about 30 characters in its emails, so that's all we have.
   The option text (e.g. `SCD41 Module`) usually carries the model number.

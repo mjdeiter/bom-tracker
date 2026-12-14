@@ -21,6 +21,8 @@ Data: `~/.local/share/bom-tracker/bom.db`. 1.9.0 adds a `purchases` table (backu
   Nightly: `bom-purchases.timer` (user unit, 2:30 AM, 14-day look-back). Log:
   `journalctl --user -u bom-purchases.service`. Imported 2026-12-14: 76 orders since 2025-10-13.
 - `bom_web.py` 1.4.0: purchases in `/api/data` and sync; **Bought** tab; Find # shows matches.
+  1.5.0: `/api/purchases?since=` and the `pull-purchases` command (touches only the purchases
+  table; used by the Dell). Upgraded machines do one full pull (state file gets "v": 2).
 - App password lives only in `~/.config/bom-tracker/gmail-imap.pass` (600). If Gmail rejects it,
   make a new app password and save it there.
 
@@ -38,7 +40,9 @@ Data: `~/.local/share/bom-tracker/bom.db`. 1.9.0 adds a `purchases` table (backu
 - ELITEBOOK: source ~/Projects/bom-tracker (git, GitHub mjdeiter/bom-tracker).
 - Dell 3390 (Devuan): separate copy at ~/Projects/bom-tracker with its own db
   (copied 2026-12-13, not synced). Rebuilt with each release by copying bom_tracker.cpp.
-  On 1.9.0 since 2026-12-14; its Purchases list is empty because its db doesn't sync.
+  On 1.9.0 since 2026-12-14. Gets purchases only (not projects) via
+  `bom_web.py pull-purchases` from cron at 3:00 AM (after the ELITEBOOK's 2:30 import);
+  log ~/.local/share/bom-tracker/purchases-pull.log. Has all 76 as of 2026-12-14.
 - MacBook Air: git clone at ~/Projects/bom-tracker, `./build.sh` makes BOM Tracker.app.
   Syncs with ELITEBOOK via launchd agent com.matt.bom-sync (`bom_web.py sync --watch`,
   log ~/.local/share/bom-tracker/sync.log). On 1.9.0 with all purchases since 2026-12-14.
