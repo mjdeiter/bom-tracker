@@ -1,0 +1,8 @@
+[Unit]
+Description=BOM Tracker: add new AliExpress orders from Gmail (read-only)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Looks back 14 days, so a missed night or two catches up on its own
+ExecStart=/usr/bin/python3 %h/Projects/bom-tracker/purchases_import.py

@@ -1,6 +1,6 @@
 # BOM Tracker — Project State
 
-_Last updated: 2026-12-13 (v1.8.0)_
+_Last updated: 2026-12-14 (v1.9.0)_
 
 ## What it is
 Desktop Bill of Materials tracker: Dear ImGui + GLFW + SQLite3, C++17, single file
@@ -8,9 +8,23 @@ Desktop Bill of Materials tracker: Dear ImGui + GLFW + SQLite3, C++17, single fi
 (Linux and macOS branches). `bom_web.py` is the phone/web version (bom-web.service on
 ELITEBOOK, Tailscale 100.64.0.2:8787) and also does sync.
 
-Data: `~/.local/share/bom-tracker/bom.db` (no schema change in 1.8.0).
+Data: `~/.local/share/bom-tracker/bom.db`. 1.9.0 adds a `purchases` table (backup taken first:
+`backups/bom-20261214-pre-purchases.db`).
 
-## Current version: 1.8.0
+## Current version: 1.9.0
+- New: **Purchases** window (Ctrl+P / sidebar button / Project menu), read-only list of AliExpress
+  items from order emails. Code: `Purchase`, `db_load_purchases()`, `find_purchases()`,
+  `draw_purchases_modal()`, `open_purchases()`. Find Part # shows "Already bought" matches.
+- New CLI: `bom-tracker --find-purchase TEXT` (exit 0 = matches, 1 = none, 2 = no text).
+- `purchases_import.py` 1.1.0 fills the table from Gmail over IMAP (read-only). Uuid is
+  `ae-<order>-<n>`, so re-runs add nothing twice, and a purchase you delete stays deleted.
+  Nightly: `bom-purchases.timer` (user unit, 2:30 AM, 14-day look-back). Log:
+  `journalctl --user -u bom-purchases.service`. Imported 2026-12-14: 76 orders since 2025-10-13.
+- `bom_web.py` 1.4.0: purchases in `/api/data` and sync; **Bought** tab; Find # shows matches.
+- App password lives only in `~/.config/bom-tracker/gmail-imap.pass` (600). If Gmail rejects it,
+  make a new app password and save it there.
+
+## Previous: 1.8.0
 - New: **Find Part Number** (Ctrl+F / "Find Part #" sidebar button / Project menu).
   Searches `part_number` across all projects, partial + case-insensitive, with a
   letters-and-digits-only fallback. Click a result to jump to the project/part.

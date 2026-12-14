@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.9.0] - 2026-12-14
+
+Pairs with `bom_web.py` 1.4.0 and `purchases_import.py` 1.1.0.
+
+### Added
+- **Purchases** — a searchable list of everything you've bought on AliExpress. Open it with
+  `Ctrl+P`, the **Purchases (N)** button under **Find Part #**, or **Project → Purchases...**.
+  Every word you type has to appear in the item name, option or order number, with a
+  letters-and-digits-only fallback (`scd41` finds `SCD-41`). Double-click a row to open that
+  order on AliExpress; right-click to copy the item name or order number.
+- **Find Part Number** now also lists matching purchases under **Already bought**, with a
+  button to see them all in Purchases.
+- `bom-tracker --find-purchase TEXT` prints matching purchases (tab-separated) without a window.
+- **`purchases_import.py`** reads AliExpress "order confirmed" emails from Gmail (IMAP, read-only,
+  nothing is marked read) and saves each item: date, name, option, quantity, order total and
+  order number. A nightly user timer (`bom-purchases.timer`, 2:30 AM) looks back 14 days;
+  `--all` reads every order email. Login comes from `~/.config/bom-tracker/gmail-imap.pass`
+  (a Gmail app password, mode 600) and is never printed or logged.
+- **Phone page** (`bom_web.py` 1.4.0) — new **Bought** tab with the same search, and
+  **Already bought** matches on the Find # tab. Tap a purchase to open the order.
+- Purchases sync like everything else (new `purchases` table, tombstone kind `purchase`).
+
+### Limits
+- AliExpress cuts item names to about 30 characters in its emails, so that's all we have.
+  The option text (e.g. `SCD41 Module`) usually carries the model number.
+- Orders with many items only show thumbnails in the email; those are saved as one
+  "Several items" line with the order number, date and total.
+- The email gives only the order total, not each item's price.
+
 ## [1.8.0] - 2026-12-13
 
 Pairs with `bom_web.py` 1.3.0.

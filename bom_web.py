@@ -22,7 +22,7 @@ Usage:
 import argparse, base64, json, mimetypes, os, sqlite3, sys, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 DEF_DB = os.path.expanduser("~/.local/share/bom-tracker/bom.db")
 NOW = "CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)"
 ms = lambda: int(time.time() * 1000)
@@ -32,7 +32,10 @@ KINDS = ["Shop Note", "Blueprint", "Wiring", "Assembly", "Safety", "Reference"]
 INLINE = {"image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"}  # safe to show in-browser
 # table, tombstone kind, legacy uuid prefix (None = random uuid for rows that predate the migration)
 SYNCED = (("projects", "project", "legacy-p-"), ("parts", "part", "legacy-r-"),
-          ("notes", "note", None), ("attachments", "attachment", None))
+          ("notes", "note", None), ("attachments", "attachment", None),
+          ("purchases", "purchase", None))   # filled by purchases_import.py; read-only everywhere else
+PURCH_COLS = ("source", "order_no", "order_date", "item_name", "variant", "quantity",
+              "order_total", "currency", "item_count", "status")
 TABLE_OF = {k: t for t, k, _ in SYNCED}
 
 
@@ -60,6 +63,14 @@ def migrate(c, db):
         note_id integer not null references notes(id) on delete cascade,
         filename text not null default '', mime text not null default 'application/octet-stream',
         size integer not null default 0, data blob not null)""")
+    # Things bought on AliExpress (same columns as purchases_import.py creates)
+    c.execute("""create table if not exists purchases(
+        id integer primary key autoincrement, source text not null default 'AliExpress',
+        order_no text not null default '', order_date text not null default '',
+        item_name text not null default '', variant text not null default '',
+        quantity integer not null default 1, order_total real not null default 0,
+        currency text not null default 'USD', item_count integer not null default 1,
+        status text not null default '', uuid text, updated_at integer not null default 0)""")
     for t, kind, legacy in SYNCED:
         if "uuid" not in {r[1] for r in c.execute(f"pragma table_info({t})")}:
             c.execute(f"alter table {t} add column uuid text")
@@ -101,6 +112,7 @@ def dump(c, since=0):
             "notes": q("select p.uuid as project_uuid,n.uuid as uuid,n.title,n.kind,n.body,n.updated_at from notes n "
                        "join projects p on p.id=n.project_id where n.updated_at>?", since),
             "attachments": files,
+            "purchases": q("select uuid,%s,updated_at from purchases where updated_at>?" % ",".join(PURCH_COLS), since),
             "tombstones": q("select uuid,kind,deleted_at from tombstones where deleted_at>?", since)}
 
 
@@ -162,6 +174,19 @@ def apply(c, d):
         elif x["updated_at"] > r[0]:
             c.execute("update attachments set filename=?,mime=?,size=?,data=?,note_id=?,updated_at=? where uuid=?",
                       (x["filename"], x["mime"], len(blob), blob, n[0], x["updated_at"], x["uuid"]))
+        else: continue
+        c.execute("delete from tombstones where uuid=?", (x["uuid"],))
+    # Purchases: plain rows with no parent, newest edit wins like everything else
+    for x in d.get("purchases", []):
+        if dead(c, x["uuid"], x["updated_at"]): continue
+        r = c.execute("select updated_at from purchases where uuid=?", (x["uuid"],)).fetchone()
+        v = tuple(x.get(k) for k in PURCH_COLS)
+        if r is None:
+            c.execute("insert into purchases(%s,uuid,updated_at) values(%s)" % (",".join(PURCH_COLS), ",".join("?" * 12)),
+                      v + (x["uuid"], x["updated_at"]))
+        elif x["updated_at"] > r[0]:
+            c.execute("update purchases set %s,updated_at=? where uuid=?" % ",".join(k + "=?" for k in PURCH_COLS),
+                      v + (x["updated_at"], x["uuid"]))
         else: continue
         c.execute("delete from tombstones where uuid=?", (x["uuid"],))
     for t in d.get("tombstones", []):
@@ -239,7 +264,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send({"projects": [dict(r) for r in c.execute("select id,name,description from projects order by name collate nocase")],
                                   "parts": [dict(r) for r in c.execute("select id,project_id,name,url,part_number,vendor,notes,quantity,unit_price,status,section from parts order by section collate nocase,name collate nocase")],
                                   "notes": [dict(r) for r in c.execute("select id,project_id,title,kind,body from notes order by kind collate nocase,title collate nocase,id")],
-                                  "files": [dict(r) for r in c.execute("select id,note_id,filename,mime,size from attachments order by filename collate nocase,id")]})
+                                  "files": [dict(r) for r in c.execute("select id,note_id,filename,mime,size from attachments order by filename collate nocase,id")],
+                                  "purchases": [dict(r) for r in c.execute("select id,order_no,order_date,item_name,variant,quantity,order_total,currency,item_count from purchases order by order_date desc,order_no desc,id")]})
             if u.path == "/api/attachment":
                 r = c.execute("select filename,mime,data from attachments where id=?", (int(qs["id"][0]),)).fetchone()
                 if r is None: return self.send({"error": "not found"}, 404)
@@ -366,7 +392,7 @@ dialog input,dialog select,dialog textarea{width:100%}.g{display:flex;gap:.5rem}
 .att .th{flex-basis:100%}.hl{background:#3a300c;transition:background .6s}#n_pend{color:var(--dim);font-size:.85rem;margin-top:.3rem;white-space:pre-wrap}
 </style></head><body><header><div><select id=proj onchange="cur=+this.value;localStorage.p=cur;render()"></select>
 <button onclick=newproj()>+</button></div>
-<div class=tabs><button id=t_parts onclick="tab('parts')">Parts</button><button id=t_notes onclick="tab('notes')">Notes</button><button id=t_find onclick="tab('find')">Find #</button></div>
+<div class=tabs><button id=t_parts onclick="tab('parts')">Parts</button><button id=t_notes onclick="tab('notes')">Notes</button><button id=t_find onclick="tab('find')">Find #</button><button id=t_buy onclick="tab('buy')">Bought</button></div>
 <input id=q type=search placeholder=Search oninput=render()><div id=stats></div></header>
 <main id=list></main><button id=add onclick=addnew()>+ Part</button>
 <dialog id=dlg><label>Name<input id=f_name></label><div class=g><label>Part #<input id=f_part_number></label><label>Vendor<input id=f_vendor></label></div>
@@ -385,17 +411,17 @@ const KINDS=__KINDS__,MAXF=__MAXF__,KC={"Shop Note":"#f2a626",Blueprint:"#599be6
 const INL=["image/png","image/jpeg","image/gif","image/webp"];
 const $=id=>document.getElementById(id),e=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fsz=n=>n<1024?n+" B":n<1048576?Math.round(n/1024)+" KB":(n/1048576).toFixed(1)+" MB";
-let D={projects:[],parts:[],notes:[],files:[]},cur=+localStorage.p||0,eid=0,nid=0,pend=[],view=["notes","find"].includes(localStorage.v)?localStorage.v:"parts";
+let D={projects:[],parts:[],notes:[],files:[],purchases:[]},cur=+localStorage.p||0,eid=0,nid=0,pend=[],view=["notes","find","buy"].includes(localStorage.v)?localStorage.v:"parts";
 async function api(p,b){const r=await fetch(p,b&&{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});return r.json()}
 async function load(){D=await api("/api/data");if(!D.projects.some(p=>p.id==cur))cur=D.projects[0]?.id||0;render()}
 function tab(v){view=v;localStorage.v=v;render()}
 function render(){
  $("proj").innerHTML=D.projects.map(p=>`<option value=${p.id} ${p.id==cur?"selected":""}>${e(p.name)}</option>`).join("");
- $("t_parts").className=view=="parts"?"on":"";$("t_notes").className=view=="notes"?"on":"";$("t_find").className=view=="find"?"on":"";
- $("add").textContent=view=="parts"?"+ Part":"+ Note";$("add").style.display=view=="find"?"none":"";
+ $("t_parts").className=view=="parts"?"on":"";$("t_notes").className=view=="notes"?"on":"";$("t_find").className=view=="find"?"on":"";$("t_buy").className=view=="buy"?"on":"";
+ $("add").textContent=view=="parts"?"+ Part":"+ Note";$("add").style.display=view=="find"||view=="buy"?"none":"";
  // the search box doubles as the part number box on the Find # tab
- $("q").placeholder=view=="find"?"Part number, any project":"Search";
- view=="parts"?renderParts():view=="notes"?renderNotes():renderFind()}
+ $("q").placeholder=view=="find"?"Part number, any project":view=="buy"?"Search what you've bought":"Search";
+ view=="parts"?renderParts():view=="notes"?renderNotes():view=="buy"?renderBuy():renderFind()}
 function renderParts(){
  const q=$("q").value.toLowerCase(),all=D.parts.filter(x=>x.project_id==cur),L=all.filter(x=>!q||[x.name,x.part_number,x.vendor,x.notes,x.section].join(" ").toLowerCase().includes(q));
  $("stats").textContent=`${all.filter(x=>x.status==3).length}/${all.length} installed · $${all.reduce((s,x)=>s+x.quantity*x.unit_price,0).toFixed(2)}`;
@@ -417,7 +443,21 @@ function findPN(q){const ql=q.trim().toLowerCase(),qc=cmp(q);if(!ql)return[];
  return [...H.filter(ex),...H.filter(x=>!ex(x))]}
 function renderFind(){const q=$("q").value,L=findPN(q),pname=id=>(D.projects.find(p=>p.id==id)||{}).name||"?";
  $("stats").textContent=!q.trim()?"Type a part number to search every project":`${L.length} match${L.length==1?"":"es"} in ${new Set(L.map(x=>x.project_id)).size} project(s). Tap one to open it.`;
- $("list").innerHTML=L.map(x=>`<div class=row onclick=jump(${x.id})><span class=pill style="background:${C[x.status]}">${S[x.status]}</span><div class=m><b>${e(x.part_number)}</b><small>${e(x.name)} ×${x.quantity}</small><small>${e(pname(x.project_id))}${x.section?" · "+e(x.section):""}</small></div></div>`).join("")||(q.trim()?"<p class=empty>No part numbers match</p>":"")}
+ $("list").innerHTML=L.map(x=>`<div class=row onclick=jump(${x.id})><span class=pill style="background:${C[x.status]}">${S[x.status]}</span><div class=m><b>${e(x.part_number)}</b><small>${e(x.name)} ×${x.quantity}</small><small>${e(pname(x.project_id))}${x.section?" · "+e(x.section):""}</small></div></div>`).join("")||(q.trim()?"<p class=empty>No part numbers match</p>":"");
+ const B=q.trim()?findBuy(q):[];   // "do I already own one?"
+ if(B.length)$("list").innerHTML+=`<h3>Already bought (${B.length})</h3>`+B.slice(0,8).map(buyRow).join("")+(B.length>8?`<p class=empty onclick="tab('buy')">See all ${B.length} on the Bought tab</p>`:"")}
+// ── Bought: everything from your AliExpress order emails ──
+// Every word has to appear in the item name, option or order number; as a fallback the
+// whole query is compared letters-and-digits only ("scd41" finds "SCD-41"). Same as the app.
+function findBuy(q){const W=q.trim().toLowerCase().split(/\s+/).filter(Boolean),qc=cmp(q);if(!W.length)return D.purchases||[];
+ return (D.purchases||[]).filter(x=>{const t=[x.item_name,x.variant,x.order_no].join(" ").toLowerCase();
+  return W.every(w=>t.includes(w))||(qc.length>=3&&cmp(t).includes(qc))})}
+const money=(v,c)=>!c||c=="USD"?"$"+v.toFixed(2):v.toFixed(2)+" "+c;
+// One purchase row; tapping it opens the order on AliExpress (plain order numbers only)
+const buyRow=x=>`<div class=row${/^\d+$/.test(x.order_no)?` onclick="window.open('https://www.aliexpress.com/p/order/detail.html?orderId=${x.order_no}','_blank')"`:""}><span class=pill style="background:#8c9199">×${x.quantity}</span><div class=m><b>${e(x.item_name)}</b>${x.variant?`<small>${e(x.variant)}</small>`:""}<small>${e(x.order_date)} · ${money(x.order_total,x.currency)}${x.item_count>1?` for ${x.item_count} items`:""} · #${e(x.order_no)}</small></div></div>`;
+function renderBuy(){const q=$("q").value,L=findBuy(q),n=new Set(L.map(x=>x.order_no)).size;
+ $("stats").textContent=!(D.purchases||[]).length?"No purchases yet":`${L.length} item${L.length==1?"":"s"} from ${n} order${n==1?"":"s"}${q.trim()?" match":""}. Tap one to open the order.`;
+ $("list").innerHTML=L.map(buyRow).join("")||(q.trim()?"<p class=empty>Nothing you've bought matches</p>":"")}
 // Tapping a result opens its project on the Parts tab and scrolls to the part, briefly highlighted
 function jump(id){const x=D.parts.find(p=>p.id==id);if(!x)return;cur=x.project_id;localStorage.p=cur;$("q").value="";tab("parts");
  const r=$("p"+id);if(r){r.scrollIntoView({block:"center"});r.classList.add("hl");setTimeout(()=>r.classList.remove("hl"),2500)}}

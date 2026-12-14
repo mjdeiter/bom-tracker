@@ -29,6 +29,9 @@ Also has a phone-friendly web UI and live sync between machines: see [WEB.md](WE
   `Find Part #` button, or `Project → Find Part Number...`); partial, case-insensitive, and
   dashes/spaces don't matter. Shows each match's project and section; click one to jump to it.
   From a terminal: `bom-tracker --find-pn LM2596`
+- **Purchases** — everything you've bought on AliExpress, read from your order emails by
+  `purchases_import.py` and searchable with `Ctrl+P`. Find Part Number shows matches as
+  "Already bought". From a terminal: `bom-tracker --find-purchase scd41`
 - **One-click URLs** — double-click any part row (or use Open URL button) to open in browser
 - **Print BOM** — generates a print-ready HTML file for the selected project (notes included)
 - **Shop notes & blueprints** — a Notes tab per project for wiring, assembly and safety notes
@@ -36,7 +39,7 @@ Also has a phone-friendly web UI and live sync between machines: see [WEB.md](WE
   they sync to your other machines and the phone page
 - **Persistent storage** — SQLite3 database at `~/.local/share/bom-tracker/bom.db`
 - **Embedded icon** — gold BOM-themed icon in both window title bar and taskbar
-- **Keyboard shortcuts** — `Ctrl+N` new project, `Ctrl+F` find part number
+- **Keyboard shortcuts** — `Ctrl+N` new project, `Ctrl+F` find part number, `Ctrl+P` purchases
 
 ## Requirements
 

@@ -28,6 +28,13 @@ the desktop app's Find Part Number (partial, any case, spaces and dashes ignored
 shows the project and section; tap one to open that project with the part highlighted.
 It works on the data the page already has, so no server change or new API was needed.
 
+## What you've bought
+
+The **Bought** tab lists items from your AliExpress order emails (filled on the ELITEBOOK by
+`purchases_import.py`), newest first, with the same search as the desktop app's Purchases
+window. Tap one to open the order on AliExpress. The Find # tab also shows matching purchases
+under **Already bought**. Purchases sync to other machines like projects and notes.
+
 ## Notes and attachments
 
 Each project can hold notes (title, type, plain text) and files attached to them: photos, PDFs,

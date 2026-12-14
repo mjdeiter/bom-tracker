@@ -25,7 +25,7 @@
 #include <iomanip>
 #include <fstream>
 
-static const char* APP_VERSION = "1.8.0";
+static const char* APP_VERSION = "1.9.0";
 #ifndef BUILD_HASH
 #define BUILD_HASH "dev"
 #endif
@@ -464,11 +464,32 @@ static void db_init(){
             data     BLOB    NOT NULL
         );
     )");
+    // Things you've bought (filled from AliExpress order emails by purchases_import.py on
+    // the ELITEBOOK, then synced by bom_web.py). The app only reads this table.
+    db_exec_one(R"(
+        CREATE TABLE IF NOT EXISTS purchases (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            source      TEXT    NOT NULL DEFAULT 'AliExpress',
+            order_no    TEXT    NOT NULL DEFAULT '',
+            order_date  TEXT    NOT NULL DEFAULT '',
+            item_name   TEXT    NOT NULL DEFAULT '',
+            variant     TEXT    NOT NULL DEFAULT '',
+            quantity    INTEGER NOT NULL DEFAULT 1,
+            order_total REAL    NOT NULL DEFAULT 0,
+            currency    TEXT    NOT NULL DEFAULT 'USD',
+            item_count  INTEGER NOT NULL DEFAULT 1,
+            status      TEXT    NOT NULL DEFAULT '',
+            uuid        TEXT,
+            updated_at  INTEGER NOT NULL DEFAULT 0
+        );
+    )");
 }
 
 static std::vector<Project> g_projects;
 
+static void db_load_purchases();   // defined further down, next to the Purchases window
 static void db_load(){
+    db_load_purchases();
     g_projects.clear();
     sqlite3_stmt* stmt = nullptr;
     sqlite3_prepare_v2(g_db,
@@ -862,6 +883,83 @@ static std::vector<PnMatch> find_parts_by_pn(const std::string& query){
     std::stable_sort(hits.begin(), hits.end(),
         [](const PnMatch& a, const PnMatch& b){ return a.exact && !b.exact; });
     return hits;
+}
+
+// ─── Purchases (things you've already bought) ────────────────────────────────
+// One line from an order email: one item, with the option you picked and how many.
+struct Purchase {
+    int         id = 0;
+    std::string source, order_no, order_date, item_name, variant, currency;
+    int         quantity   = 1;
+    double      order_total = 0.0;   // total for the WHOLE order, not just this item
+    int         item_count = 1;      // how many different items that order total covers
+    std::string search_text;         // lowercase name + option + order number, for searching
+    std::string search_compact;      // same, letters and digits only ("esp32s3")
+};
+static std::vector<Purchase> g_purchases;   // newest first
+
+static void db_load_purchases(){
+    g_purchases.clear();
+    sqlite3_stmt* st = nullptr;
+    if(sqlite3_prepare_v2(g_db,
+        "SELECT id,source,order_no,order_date,item_name,variant,quantity,order_total,currency,item_count "
+        "FROM purchases ORDER BY order_date DESC, order_no DESC, id", -1, &st, nullptr) != SQLITE_OK) return;
+    while(sqlite3_step(st) == SQLITE_ROW){
+        Purchase p;
+        p.id          = sqlite3_column_int(st, 0);
+        p.source      = col_str(st, 1);
+        p.order_no    = col_str(st, 2);
+        p.order_date  = col_str(st, 3);
+        p.item_name   = col_str(st, 4);
+        p.variant     = col_str(st, 5);
+        p.quantity    = sqlite3_column_int(st, 6);
+        p.order_total = sqlite3_column_double(st, 7);
+        p.currency    = col_str(st, 8);
+        p.item_count  = std::max(1, sqlite3_column_int(st, 9));
+        std::string all = p.item_name + " " + p.variant + " " + p.order_no;
+        p.search_text    = to_lower_str(all);
+        p.search_compact = pn_compact(all);
+        g_purchases.push_back(std::move(p));
+    }
+    sqlite3_finalize(st);
+}
+
+// Find purchases matching what was typed. Every word has to appear somewhere in the
+// item name, option or order number ("esp32 s3 board" finds "ESP32-S3 Dev Board N16R8").
+// As a fallback the whole query is compared letters-and-digits only, so "scd41" also
+// finds "SCD-41". Returns positions in g_purchases, newest first.
+static std::vector<int> find_purchases(const std::string& query){
+    std::vector<int> hits;
+    std::string q = to_lower_str(trim_str(query));
+    if(q.empty()) return hits;
+    std::vector<std::string> words;
+    std::istringstream ws(q);
+    for(std::string w; ws >> w; ) words.push_back(w);
+    std::string qc = pn_compact(query);
+    for(int i = 0; i < (int)g_purchases.size(); i++){
+        const Purchase& p = g_purchases[i];
+        bool all_words = true;
+        for(auto& w : words)
+            if(p.search_text.find(w) == std::string::npos){ all_words = false; break; }
+        bool compact_hit = qc.size() >= 3 && p.search_compact.find(qc) != std::string::npos;
+        if(all_words || compact_hit) hits.push_back(i);
+    }
+    return hits;
+}
+
+// "$20.35", or "20.35 EUR" for other currencies
+static std::string format_money(double v, const std::string& cur){
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    if(cur.empty() || cur == "USD") ss << "$" << v; else ss << v << " " << cur;
+    return ss.str();
+}
+
+// The AliExpress page for one of your orders (opens in the browser)
+static std::string order_page_url(const Purchase& p){
+    for(char c : p.order_no) if(!std::isdigit((unsigned char)c)) return "";   // only plain order numbers
+    if(p.source != "AliExpress" || p.order_no.empty()) return "";
+    return "https://www.aliexpress.com/p/order/detail.html?orderId=" + p.order_no;
 }
 
 // Strip inline markdown markers: **bold**, *italic*, `code`
@@ -1505,12 +1603,21 @@ static bool g_show_about        = false;
 static bool g_show_find_pn      = false;   // open the "Find Part Number" window
 static char g_find_pn[128]      = {};      // what's typed in that window's search box
 static bool g_find_pn_focus     = false;   // put the cursor in the box when it opens
+static bool g_show_purchases    = false;   // open the "Purchases" window
+static char g_purch_q[160]      = {};      // what's typed in its search box
+static bool g_purch_focus       = false;   // put the cursor in the box when it opens
 static bool g_jump_to_parts     = false;   // switch to the Parts tab after a jump
 static bool g_scroll_to_part    = false;   // scroll the parts table to the selected row
 
 static char  g_search[256]  = {};
 
 // Open the "Find Part Number" window with the cursor ready in its search box.
+// Open the "Purchases" window, optionally with a search already typed in.
+static void open_purchases(const char* query = nullptr){
+    if(query){ strncpy(g_purch_q, query, sizeof(g_purch_q) - 1); g_purch_q[sizeof(g_purch_q) - 1] = 0; }
+    g_show_purchases = true;
+    g_purch_focus    = true;
+}
 static void open_find_pn(){
     g_show_find_pn  = true;
     g_find_pn_focus = true;
@@ -1562,6 +1669,10 @@ static void draw_project_list(){
     // Search every project for a part number (same as Project > Find Part Number / Ctrl+F)
     if(ImGui::Button("Find Part #", {-1, 0})) open_find_pn();
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Search all projects by part number (Ctrl+F)");
+    // Everything you've bought on AliExpress, searchable (same as Project > Purchases / Ctrl+P)
+    std::string pb = "Purchases (" + std::to_string(g_purchases.size()) + ")";
+    if(ImGui::Button(pb.c_str(), {-1, 0})) open_purchases();
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Search what you've already bought (Ctrl+P)");
     ImGui::Spacing();
 
     for(int i = 0; i < static_cast<int>(g_projects.size()); i++){
@@ -2354,7 +2465,12 @@ static void draw_find_pn_modal(){
 
     // Results table: which part, and which project (and section) it lives in
     bool jumped = false;
-    float table_h = ImGui::GetContentRegionAvail().y - 40;
+    // Things you've bought whose name or option matches too ("do I already own one?")
+    std::vector<int> bought = find_purchases(g_find_pn);
+    const int BOUGHT_ROWS = 4;
+    float bought_h = bought.empty() ? 0.0f
+                   : ImGui::GetTextLineHeightWithSpacing() * (std::min((int)bought.size(), BOUGHT_ROWS) + 2) + 8;
+    float table_h = ImGui::GetContentRegionAvail().y - 40 - bought_h;
     ImGuiTableFlags tf = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
                          ImGuiTableFlags_SizingFixedFit;
@@ -2412,8 +2528,129 @@ static void draw_find_pn_modal(){
         ImGui::Dummy({0, table_h});   // keep the Close button in the same place
     }
 
+    // "Already bought" list: a few matches, and a button to see them all in Purchases
+    bool to_purchases = false;
+    if(!bought.empty()){
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, COL_GREEN);
+        ImGui::Text("Already bought: %d matching item%s in your orders", (int)bought.size(),
+                    bought.size() == 1 ? "" : "s");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if(ImGui::SmallButton("See all in Purchases")) to_purchases = true;
+        for(int k = 0; k < (int)bought.size() && k < BOUGHT_ROWS; k++){
+            const Purchase& p = g_purchases[bought[k]];
+            ImGui::PushStyleColor(ImGuiCol_Text, COL_TEXT_DIM);
+            ImGui::Text("%s  x%d", p.order_date.c_str(), p.quantity);
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            std::string line = p.item_name + (p.variant.empty() ? "" : "  [" + p.variant + "]");
+            ImGui::TextUnformatted(line.c_str());
+        }
+    }
+
     ImGui::Spacing();
-    if(ImGui::Button("Close", {80, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape) || jumped)
+    if(to_purchases){ open_purchases(g_find_pn); ImGui::CloseCurrentPopup(); }
+    else if(ImGui::Button("Close", {80, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape) || jumped)
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+// ─── Purchases window ────────────────────────────────────────────────────────
+// A searchable list of everything in your AliExpress order emails. Read-only.
+// Double-click a row to open that order on AliExpress; right-click to copy the name.
+static void draw_purchases_modal(){
+    if(!begin_modal("Purchases", {1000, 540})) return;
+
+    ImGui::PushStyleColor(ImGuiCol_Text, COL_ACCENT);
+    ImGui::TextUnformatted("PURCHASES");
+    ImGui::PopStyleColor();
+    ImGui::Separator(); ImGui::Spacing();
+
+    if(g_purch_focus){ ImGui::SetKeyboardFocusHere(); g_purch_focus = false; }
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##purch_q", "Search item names, options or order numbers (e.g. scd41, esp32 s3, buck)",
+                             g_purch_q, sizeof(g_purch_q));
+    ImGui::Spacing();
+
+    // Nothing typed: show everything. Otherwise only the matches.
+    std::vector<int> rows;
+    bool searching = !trim_str(g_purch_q).empty();
+    if(searching) rows = find_purchases(g_purch_q);
+    else for(int i = 0; i < (int)g_purchases.size(); i++) rows.push_back(i);
+
+    std::set<std::string> orders;
+    for(int i : rows) orders.insert(g_purchases[i].order_no);
+    ImGui::PushStyleColor(ImGuiCol_Text, COL_TEXT_DIM);
+    if(g_purchases.empty())
+        ImGui::TextWrapped("No purchases on this machine yet. They come from your AliExpress order emails, "
+                           "read on the ELITEBOOK by purchases_import.py, and reach other machines through sync.");
+    else if(searching && rows.empty())
+        ImGui::TextUnformatted("Nothing you've bought matches that.");
+    else
+        ImGui::Text("%d item%s from %d order%s%s. Double-click a row to open the order on AliExpress.",
+                    (int)rows.size(), rows.size() == 1 ? "" : "s",
+                    (int)orders.size(), orders.size() == 1 ? "" : "s", searching ? " match" : "");
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+
+    float table_h = ImGui::GetContentRegionAvail().y - 40;
+    ImGuiTableFlags tf = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                         ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
+                         ImGuiTableFlags_SizingFixedFit;
+    if(!rows.empty() && ImGui::BeginTable("##purch", 6, tf, {0, table_h})){
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Date",        0, 80);
+        ImGui::TableSetupColumn("Item",        ImGuiTableColumnFlags_WidthStretch, 0);
+        ImGui::TableSetupColumn("Option",      0, 170);
+        ImGui::TableSetupColumn("Qty",         0, 35);
+        ImGui::TableSetupColumn("Order total", 0, 95);
+        ImGui::TableSetupColumn("Order #",     0, 140);
+        ImGui::TableHeadersRow();
+
+        ImGuiListClipper clip;                    // only draw the rows that are on screen
+        clip.Begin((int)rows.size());
+        while(clip.Step()){
+            for(int r = clip.DisplayStart; r < clip.DisplayEnd; r++){
+                const Purchase& p = g_purchases[rows[r]];
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                std::string lbl = p.order_date + "##purch" + std::to_string(p.id);
+                ImGui::Selectable(lbl.c_str(), false,
+                                  ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick);
+                if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                    open_url(order_page_url(p));
+                if(ImGui::IsItemHovered() && p.item_name.size() > 60)
+                    ImGui::SetTooltip("%s", p.item_name.c_str());
+                if(ImGui::BeginPopupContextItem(("##purch_ctx" + std::to_string(p.id)).c_str())){
+                    if(ImGui::MenuItem("Copy item name")) ImGui::SetClipboardText(p.item_name.c_str());
+                    if(ImGui::MenuItem("Copy order number")) ImGui::SetClipboardText(p.order_no.c_str());
+                    if(ImGui::MenuItem("Open order on AliExpress")) open_url(order_page_url(p));
+                    ImGui::EndPopup();
+                }
+                ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(p.item_name.c_str());
+                ImGui::TableSetColumnIndex(2);
+                ImGui::PushStyleColor(ImGuiCol_Text, COL_TEXT_DIM);
+                ImGui::TextUnformatted(p.variant.empty() ? "-" : p.variant.c_str());
+                ImGui::PopStyleColor();
+                ImGui::TableSetColumnIndex(3); ImGui::Text("%d", p.quantity);
+                ImGui::TableSetColumnIndex(4);
+                ImGui::TextUnformatted(format_money(p.order_total, p.currency).c_str());
+                if(p.item_count > 1 && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Total for the whole order (%d items), not just this one", p.item_count);
+                ImGui::TableSetColumnIndex(5);
+                ImGui::PushStyleColor(ImGuiCol_Text, COL_TEXT_DIM);
+                ImGui::TextUnformatted(p.order_no.c_str());
+                ImGui::PopStyleColor();
+            }
+        }
+        ImGui::EndTable();
+    } else {
+        ImGui::Dummy({0, table_h});   // keep the Close button in the same place
+    }
+
+    ImGui::Spacing();
+    if(ImGui::Button("Close", {80, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
@@ -2575,6 +2812,7 @@ static void draw_modals(){
     if(g_show_attach)       { ImGui::OpenPopup("Attach File");     g_show_attach       = false; }
     if(g_show_del_att)      { ImGui::OpenPopup("Remove File?");    g_show_del_att      = false; }
     if(g_show_find_pn)      { ImGui::OpenPopup("Find Part Number"); g_show_find_pn     = false; }
+    if(g_show_purchases)    { ImGui::OpenPopup("Purchases");        g_show_purchases   = false; }
 
     // ── Add Project ──
     if(begin_modal("Add Project")){
@@ -2935,7 +3173,7 @@ static void draw_modals(){
             "Bill of Materials tracker built with Dear ImGui + SQLite3.\n"
             "All changes save automatically to the database above.\n"
             "Double-click any part row to open its URL in your browser.\n"
-            "Keyboard: Ctrl+N  New Project,  Ctrl+F  Find Part Number");
+            "Keyboard: Ctrl+N  New Project,  Ctrl+F  Find Part Number,  Ctrl+P  Purchases");
         ImGui::PopStyleColor();
         ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
         push_accent_style();
@@ -3003,6 +3241,7 @@ static void apply_theme(){
 int main(int argc, char** argv){
     bool headless = false;
     bool find_mode = false;          // --find-pn: search part numbers and print the results
+    bool purch_mode = false;         // --find-purchase: search what you've bought and print it
     std::string find_query;
     std::vector<std::string> cli_files;
     for(int i = 1; i < argc; i++){
@@ -3012,11 +3251,16 @@ int main(int argc, char** argv){
             find_mode = true;
             if(i + 1 < argc) find_query = argv[++i];
         }
+        else if(a == "--find-purchase"){
+            purch_mode = true;
+            if(i + 1 < argc) find_query = argv[++i];
+        }
         else if(a == "-h" || a == "--help"){
             printf("BOM Tracker v%s\n"
                    "Usage: bom-tracker [file.md ...]          open the app, importing any Markdown BOMs first\n"
                    "       bom-tracker --import file.md ...   import Markdown BOMs without opening a window\n"
-                   "       bom-tracker --find-pn TEXT         list parts whose part number contains TEXT\n",
+                   "       bom-tracker --find-pn TEXT         list parts whose part number contains TEXT\n"
+                   "       bom-tracker --find-purchase TEXT   list things you've bought that match TEXT\n",
                    APP_VERSION);
             return 0;
         }
@@ -3025,6 +3269,19 @@ int main(int argc, char** argv){
 
     db_init();
     db_load();
+
+    // --find-purchase: print every matching purchase (tab-separated) and quit without a window
+    if(purch_mode){
+        if(trim_str(find_query).empty()){ fprintf(stderr, "bom-tracker --find-purchase: nothing to search for\n"); return 2; }
+        std::vector<int> hits = find_purchases(find_query);
+        for(int i : hits){
+            const Purchase& p = g_purchases[i];
+            printf("%s\t%s\tx%d\t%s\t%s\t%s\n", p.order_date.c_str(), p.order_no.c_str(), p.quantity,
+                   format_money(p.order_total, p.currency).c_str(), p.item_name.c_str(), p.variant.c_str());
+        }
+        fprintf(stderr, "%d match%s\n", (int)hits.size(), hits.size() == 1 ? "" : "es");
+        return hits.empty() ? 1 : 0;
+    }
 
     // --find-pn: print every matching part (tab-separated) and quit without a window
     if(find_mode){
@@ -3151,6 +3408,9 @@ int main(int argc, char** argv){
         // Ctrl+F: search every project by part number (ignored while a dialog is open)
         if(ctrl && ImGui::IsKeyPressed(ImGuiKey_F) &&
            !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) open_find_pn();
+        // Ctrl+P: search what you've already bought
+        if(ctrl && ImGui::IsKeyPressed(ImGuiKey_P) &&
+           !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) open_purchases();
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
@@ -3178,6 +3438,7 @@ int main(int argc, char** argv){
                     g_show_add_project = true;
                 }
                 if(ImGui::MenuItem("Find Part Number...", "Ctrl+F")) open_find_pn();
+                if(ImGui::MenuItem("Purchases...", "Ctrl+P")) open_purchases();
                 if(ImGui::MenuItem("Import from Markdown...")){
                     memset(g_import_path, 0, sizeof(g_import_path));
                     g_import_result   = ImportResult{};
@@ -3254,6 +3515,7 @@ int main(int argc, char** argv){
         draw_modals();
         draw_import_md_modal();
         draw_find_pn_modal();
+        draw_purchases_modal();
 
         ImGui::End();
 
