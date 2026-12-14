@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.10.0] - 2026-12-14
+
+Pairs with `bom_web.py` 1.6.0.
+
+### Changed
+- **Purchases** window: the **Option** column is now **Projects**, the projects that use each
+  item. Hover a project name to see which part matched. The option is still saved and still
+  searchable; it shows when you hover the item name, and right-click has **Copy option**.
+- **Phone page** (`bom_web.py` 1.6.0): each item on the **Bought** tab says "Used in: ..." (or
+  "Not used in a project"); the option moved to the end of the date line.
+- `bom-tracker --find-purchase` adds the projects as a last column.
+
+### How the matching works
+- AliExpress emails don't say what a part is for, so items are matched by model number: a word
+  of 4+ characters with both letters and digits (`MAX30102`, `N16R8`, `004T`), plus two
+  neighbouring words joined (`ESP32-S3` gives `esp32s3`). Sizes and counts (`10pcs`, `12V`) and
+  plain `esp32` are ignored. A part matches when it shares one of these words (from its part
+  number or name), or its whole part number appears in the item name or option.
+- Matches are worked out each time the data loads; nothing new is stored.
+
 ## [1.9.0] - 2026-12-14
 
 Pairs with `bom_web.py` 1.4.0 and `purchases_import.py` 1.1.0.

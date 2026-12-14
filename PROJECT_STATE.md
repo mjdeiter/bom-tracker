@@ -1,6 +1,6 @@
 # BOM Tracker — Project State
 
-_Last updated: 2026-12-14 (v1.9.0)_
+_Last updated: 2026-12-14 (v1.10.0)_
 
 ## What it is
 Desktop Bill of Materials tracker: Dear ImGui + GLFW + SQLite3, C++17, single file
@@ -11,7 +11,19 @@ ELITEBOOK, Tailscale 100.64.0.2:8787) and also does sync.
 Data: `~/.local/share/bom-tracker/bom.db`. 1.9.0 adds a `purchases` table (backup taken first:
 `backups/bom-20261214-pre-purchases.db`).
 
-## Current version: 1.9.0
+## Current version: 1.10.0
+- Purchases window: Option column replaced by **Projects** (Matt's ask, 2026-12-14). Option data is
+  kept in the db, shown in the item tooltip, searchable, and copyable from the right-click menu.
+- Matching: `match_purchases_to_projects()` runs at the end of `db_load()` and fills
+  `g_purchase_uses` (parallel to `g_purchases`). Rules in `is_model_word()` / `model_words()`:
+  4+ chars with letters and digits, neighbour pairs joined, units and plain "esp32" skipped; or the
+  part's whole compact part number inside the item text. Nothing stored. On 2026-12-14 data: 8 of 76
+  purchases match (SHT31, ESP32-C3 x2, MAX98357A, ESP32-S3 N16R8, MAX30102, 004T x2).
+- `--find-purchase` prints projects as a 7th column.
+- `bom_web.py` 1.6.0: same matcher in JS (`isMW`, `mwords`, `usedIn`, cached per data load);
+  Bought rows show "Used in: ...". Desktop and phone give identical results (checked).
+
+## Previous: 1.9.0
 - New: **Purchases** window (Ctrl+P / sidebar button / Project menu), read-only list of AliExpress
   items from order emails. Code: `Purchase`, `db_load_purchases()`, `find_purchases()`,
   `draw_purchases_modal()`, `open_purchases()`. Find Part # shows "Already bought" matches.

@@ -25,7 +25,7 @@
 #include <iomanip>
 #include <fstream>
 
-static const char* APP_VERSION = "1.9.0";
+static const char* APP_VERSION = "1.10.0";
 #ifndef BUILD_HASH
 #define BUILD_HASH "dev"
 #endif
@@ -488,6 +488,7 @@ static void db_init(){
 static std::vector<Project> g_projects;
 
 static void db_load_purchases();   // defined further down, next to the Purchases window
+static void match_purchases_to_projects();   // also further down: which projects use each purchase
 static void db_load(){
     db_load_purchases();
     g_projects.clear();
@@ -562,6 +563,7 @@ static void db_load(){
         }
     }
     sqlite3_finalize(stmt);
+    match_purchases_to_projects();   // purchases and parts are both fresh now
 }
 
 static int db_insert_project(const std::string& name, const std::string& desc){
@@ -953,6 +955,93 @@ static std::string format_money(double v, const std::string& cur){
     ss << std::fixed << std::setprecision(2);
     if(cur.empty() || cur == "USD") ss << "$" << v; else ss << v << " " << cur;
     return ss.str();
+}
+
+// ─── Which projects use a purchased item ─────────────────────────────────────
+// Order emails have no link to your projects, so we match on model numbers.
+// A "model word" is at least 4 characters with both letters and digits, like
+// "max30102", "n16r8" or "004t". Two words next to each other are also joined, so
+// "ESP32-S3" gives "esp32s3" too. Sizes and counts ("10pcs", "12v", "500mah") don't
+// count, and plain "esp32" is too common to point at one board, so it's skipped.
+static bool is_model_word(const std::string& t){
+    if(t.size() < 4) return false;
+    bool has_letter = false, has_digit = false;
+    for(unsigned char c : t){ if(std::isalpha(c)) has_letter = true; if(std::isdigit(c)) has_digit = true; }
+    if(!has_letter || !has_digit) return false;
+    if(t == "esp32") return false;
+    // digits followed by a unit, e.g. "10pcs", "3000mah", "24awg"
+    size_t k = 0;
+    while(k < t.size() && std::isdigit((unsigned char)t[k])) k++;
+    if(k > 0){
+        static const std::set<std::string> UNITS = {
+            "pcs","pc","mm","cm","m","v","a","w","mah","ma","gb","g","kg","pack","x","p","s",
+            "in","ft","awg","ohm","k","uf","nf","pf","mhz","ghz","hz","db","c","set","sets","vac","vdc" };
+        if(UNITS.count(t.substr(k))) return false;
+    }
+    return true;
+}
+
+// All model words in a piece of text (lowercase), plus joined neighbours.
+static std::set<std::string> model_words(const std::string& text){
+    std::vector<std::string> words;
+    std::string cur;
+    for(unsigned char c : text){
+        if(std::isalnum(c)) cur += static_cast<char>(std::tolower(c));
+        else if(!cur.empty()){ words.push_back(cur); cur.clear(); }
+    }
+    if(!cur.empty()) words.push_back(cur);
+    std::set<std::string> out;
+    for(size_t i = 0; i < words.size(); i++){
+        if(is_model_word(words[i])) out.insert(words[i]);
+        if(i + 1 < words.size() && is_model_word(words[i] + words[i+1])) out.insert(words[i] + words[i+1]);
+    }
+    return out;
+}
+
+// For each purchase: the projects with a part that matches it, and which parts.
+struct PurchaseUse {
+    std::vector<std::string> projects;   // project names, A to Z
+    std::string detail;                  // "Project: part name" lines, for the tooltip
+};
+static std::vector<PurchaseUse> g_purchase_uses;   // same order as g_purchases
+
+// A part matches a purchase when the part's whole part number appears in the item
+// name/option, or the two share a model word (from the part's number or its name).
+static void match_purchases_to_projects(){
+    struct PartKey { const Project* proj; const Part* part; std::string pn_compact; std::set<std::string> words; };
+    std::vector<PartKey> keys;
+    for(const auto& pr : g_projects)
+        for(const auto& pt : pr.parts){
+            PartKey k{&pr, &pt, pn_compact(pt.part_number), model_words(pt.part_number + " " + pt.name)};
+            if(k.pn_compact.size() < 4 || k.pn_compact == "various") k.pn_compact.clear();
+            if(!k.pn_compact.empty() || !k.words.empty()) keys.push_back(std::move(k));
+        }
+    g_purchase_uses.assign(g_purchases.size(), PurchaseUse{});
+    for(size_t i = 0; i < g_purchases.size(); i++){
+        const Purchase& p = g_purchases[i];
+        std::string text = p.item_name + " " + p.variant;
+        std::string text_compact = pn_compact(text);
+        std::set<std::string> pw = model_words(text);
+        std::set<std::string> projs;
+        std::string detail;
+        for(const auto& k : keys){
+            bool hit = !k.pn_compact.empty() && text_compact.find(k.pn_compact) != std::string::npos;
+            for(auto it = k.words.begin(); !hit && it != k.words.end(); ++it) hit = pw.count(*it) > 0;
+            if(!hit) continue;
+            projs.insert(k.proj->name);
+            detail += k.proj->name + ": " + k.part->name + "\n";
+        }
+        g_purchase_uses[i].projects.assign(projs.begin(), projs.end());
+        g_purchase_uses[i].detail = detail;
+    }
+}
+
+// "Flipper Zero Clone, ESPHome Intercom", or "-" when no project uses it
+static std::string purchase_projects_text(int i){
+    if(i < 0 || i >= (int)g_purchase_uses.size() || g_purchase_uses[i].projects.empty()) return "-";
+    std::string out;
+    for(auto& n : g_purchase_uses[i].projects){ if(!out.empty()) out += ", "; out += n; }
+    return out;
 }
 
 // The AliExpress page for one of your orders (opens in the browser)
@@ -2602,7 +2691,7 @@ static void draw_purchases_modal(){
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Date",        0, 80);
         ImGui::TableSetupColumn("Item",        ImGuiTableColumnFlags_WidthStretch, 0);
-        ImGui::TableSetupColumn("Option",      0, 170);
+        ImGui::TableSetupColumn("Projects",    0, 220);   // projects that use this item
         ImGui::TableSetupColumn("Qty",         0, 35);
         ImGui::TableSetupColumn("Order total", 0, 95);
         ImGui::TableSetupColumn("Order #",     0, 140);
@@ -2620,19 +2709,27 @@ static void draw_purchases_modal(){
                                   ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick);
                 if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                     open_url(order_page_url(p));
-                if(ImGui::IsItemHovered() && p.item_name.size() > 60)
-                    ImGui::SetTooltip("%s", p.item_name.c_str());
+                // Hover: full name, plus the option you picked (it's no longer a column)
+                if(ImGui::IsItemHovered() && (p.item_name.size() > 60 || !p.variant.empty()))
+                    ImGui::SetTooltip("%s%s%s", p.item_name.c_str(),
+                                      p.variant.empty() ? "" : "\nOption: ", p.variant.c_str());
                 if(ImGui::BeginPopupContextItem(("##purch_ctx" + std::to_string(p.id)).c_str())){
                     if(ImGui::MenuItem("Copy item name")) ImGui::SetClipboardText(p.item_name.c_str());
                     if(ImGui::MenuItem("Copy order number")) ImGui::SetClipboardText(p.order_no.c_str());
+                    if(!p.variant.empty() && ImGui::MenuItem("Copy option")) ImGui::SetClipboardText(p.variant.c_str());
                     if(ImGui::MenuItem("Open order on AliExpress")) open_url(order_page_url(p));
                     ImGui::EndPopup();
                 }
                 ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(p.item_name.c_str());
+                // Projects that use this item; hover to see which part in each
                 ImGui::TableSetColumnIndex(2);
-                ImGui::PushStyleColor(ImGuiCol_Text, COL_TEXT_DIM);
-                ImGui::TextUnformatted(p.variant.empty() ? "-" : p.variant.c_str());
+                std::string used_in = purchase_projects_text(rows[r]);
+                bool used = used_in != "-";
+                ImGui::PushStyleColor(ImGuiCol_Text, used ? COL_ACCENT : COL_TEXT_DIM);
+                ImGui::TextUnformatted(used_in.c_str());
                 ImGui::PopStyleColor();
+                if(used && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Used by:\n%s", g_purchase_uses[rows[r]].detail.c_str());
                 ImGui::TableSetColumnIndex(3); ImGui::Text("%d", p.quantity);
                 ImGui::TableSetColumnIndex(4);
                 ImGui::TextUnformatted(format_money(p.order_total, p.currency).c_str());
@@ -3276,8 +3373,10 @@ int main(int argc, char** argv){
         std::vector<int> hits = find_purchases(find_query);
         for(int i : hits){
             const Purchase& p = g_purchases[i];
-            printf("%s\t%s\tx%d\t%s\t%s\t%s\n", p.order_date.c_str(), p.order_no.c_str(), p.quantity,
-                   format_money(p.order_total, p.currency).c_str(), p.item_name.c_str(), p.variant.c_str());
+            // last column: the projects that use this item ("-" when none)
+            printf("%s\t%s\tx%d\t%s\t%s\t%s\t%s\n", p.order_date.c_str(), p.order_no.c_str(), p.quantity,
+                   format_money(p.order_total, p.currency).c_str(), p.item_name.c_str(), p.variant.c_str(),
+                   purchase_projects_text(i).c_str());
         }
         fprintf(stderr, "%d match%s\n", (int)hits.size(), hits.size() == 1 ? "" : "es");
         return hits.empty() ? 1 : 0;
