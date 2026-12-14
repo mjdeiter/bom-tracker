@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.8.0] - 2026-12-13
+
+### Added
+- **Find Part Number** — search part numbers across every project at once. Open it with
+  `Ctrl+F`, the **Find Part #** button under **+ New Project**, or **Project → Find Part
+  Number...**. Matching is partial and case-insensitive, and spaces, dashes and dots are
+  ignored as a fallback (so `lm 2596`, `2596` and `LM2596` all find `LM2596`). Results show
+  the part number, part name, project, section, quantity and status, with exact matches
+  first. Click a result to open that project with the part selected and scrolled into view.
+- `bom-tracker --find-pn TEXT` prints matching parts (tab-separated) without opening a window.
+
 ## [1.7.0] - 2026-10-07
 
 Pairs with `bom_web.py` 1.2.0.

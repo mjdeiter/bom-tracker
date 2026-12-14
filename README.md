@@ -25,6 +25,10 @@ Also has a phone-friendly web UI and live sync between machines: see [WEB.md](WE
 - **Auto-totals** — per-project cost total and installed/total part count in the header
 - **Sortable table** — click any column header to sort (section grouping preserved)
 - **Search** — filter parts by name, part number, vendor, notes, or URL
+- **Find Part Number** — search part numbers across every project at once (`Ctrl+F`, the
+  `Find Part #` button, or `Project → Find Part Number...`); partial, case-insensitive, and
+  dashes/spaces don't matter. Shows each match's project and section; click one to jump to it.
+  From a terminal: `bom-tracker --find-pn LM2596`
 - **One-click URLs** — double-click any part row (or use Open URL button) to open in browser
 - **Print BOM** — generates a print-ready HTML file for the selected project (notes included)
 - **Shop notes & blueprints** — a Notes tab per project for wiring, assembly and safety notes
@@ -32,7 +36,7 @@ Also has a phone-friendly web UI and live sync between machines: see [WEB.md](WE
   they sync to your other machines and the phone page
 - **Persistent storage** — SQLite3 database at `~/.local/share/bom-tracker/bom.db`
 - **Embedded icon** — gold BOM-themed icon in both window title bar and taskbar
-- **Keyboard shortcut** — `Ctrl+N` to create a new project
+- **Keyboard shortcuts** — `Ctrl+N` new project, `Ctrl+F` find part number
 
 ## Requirements
 
@@ -93,6 +97,7 @@ DESKTOP
 | Open part URL | Double-click a row, or select + `Open URL` |
 | Print BOM | Select a project, click `Print BOM` |
 | Search | Type in the search box (top-right of parts panel) |
+| Find a part number in any project | `Ctrl+F` or `Find Part #`, type all or part of the number, click a result |
 | Resize sidebar | Drag the divider between the Projects panel and the parts area |
 
 ### Markdown Import Format

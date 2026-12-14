@@ -9,6 +9,7 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <unordered_map>
 #include <set>
 #include <filesystem>
@@ -24,7 +25,7 @@
 #include <iomanip>
 #include <fstream>
 
-static const char* APP_VERSION = "1.7.0";
+static const char* APP_VERSION = "1.8.0";
 #ifndef BUILD_HASH
 #define BUILD_HASH "dev"
 #endif
@@ -810,6 +811,59 @@ static std::string to_lower_str(std::string s){
     return s;
 }
 
+// ─── Part number search (all projects) ───────────────────────────────────────
+// Lowercase a part number and keep only its letters and digits, so "ESP32-S3",
+// "esp32 s3" and "ESP32S3" all look the same when we compare them.
+static std::string pn_compact(const std::string& s){
+    std::string out;
+    for(unsigned char c : s)
+        if(std::isalnum(c)) out += static_cast<char>(std::tolower(c));
+    return out;
+}
+
+// One search hit: which project it is in and which part inside that project
+// (both are positions in g_projects / Project::parts).
+struct PnMatch {
+    int proj  = 0;
+    int part  = 0;
+    bool exact = false;   // the whole part number matched, not just a piece of it
+};
+
+// Find every part, in every project, whose part number contains `query`.
+// Case doesn't matter, and spaces/dashes/dots are ignored as a fallback, so
+// "lm2596", "LM 2596" and "2596" all find "LM2596". Exact matches come first,
+// then the rest in project order.
+static std::vector<PnMatch> find_parts_by_pn(const std::string& query){
+    std::vector<PnMatch> hits;
+    std::string q_lower   = to_lower_str(trim_str(query));
+    std::string q_compact = pn_compact(query);
+    if(q_lower.empty()) return hits;            // nothing typed yet → no results
+
+    for(int pi = 0; pi < static_cast<int>(g_projects.size()); pi++){
+        const auto& parts = g_projects[pi].parts;
+        for(int ki = 0; ki < static_cast<int>(parts.size()); ki++){
+            const std::string& pn = parts[ki].part_number;
+            if(pn.empty()) continue;            // parts with no part number can't match
+            std::string pn_lower   = to_lower_str(trim_str(pn));
+            std::string pn_cmp     = pn_compact(pn);
+            bool plain_hit   = pn_lower.find(q_lower) != std::string::npos;
+            bool compact_hit = !q_compact.empty() &&
+                               pn_cmp.find(q_compact) != std::string::npos;
+            if(plain_hit || compact_hit){
+                PnMatch m;
+                m.proj  = pi;
+                m.part  = ki;
+                m.exact = (pn_lower == q_lower) || (!q_compact.empty() && pn_cmp == q_compact);
+                hits.push_back(m);
+            }
+        }
+    }
+    // Exact matches float to the top; otherwise keep the original order.
+    std::stable_sort(hits.begin(), hits.end(),
+        [](const PnMatch& a, const PnMatch& b){ return a.exact && !b.exact; });
+    return hits;
+}
+
 // Strip inline markdown markers: **bold**, *italic*, `code`
 static std::string strip_md_inline(const std::string& s){
     std::string out;
@@ -1448,8 +1502,19 @@ static bool g_show_add_part     = false;
 static bool g_show_edit_part    = false;
 static bool g_show_del_part     = false;
 static bool g_show_about        = false;
+static bool g_show_find_pn      = false;   // open the "Find Part Number" window
+static char g_find_pn[128]      = {};      // what's typed in that window's search box
+static bool g_find_pn_focus     = false;   // put the cursor in the box when it opens
+static bool g_jump_to_parts     = false;   // switch to the Parts tab after a jump
+static bool g_scroll_to_part    = false;   // scroll the parts table to the selected row
 
 static char  g_search[256]  = {};
+
+// Open the "Find Part Number" window with the cursor ready in its search box.
+static void open_find_pn(){
+    g_show_find_pn  = true;
+    g_find_pn_focus = true;
+}
 static float g_sidebar_w    = 220.0f;   // draggable project-panel width
 
 // ─── Style helpers ───────────────────────────────────────────────────────────
@@ -1494,6 +1559,9 @@ static void draw_project_list(){
         g_show_add_project = true;
     }
     pop_accent_style();
+    // Search every project for a part number (same as Project > Find Part Number / Ctrl+F)
+    if(ImGui::Button("Find Part #", {-1, 0})) open_find_pn();
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Search all projects by part number (Ctrl+F)");
     ImGui::Spacing();
 
     for(int i = 0; i < static_cast<int>(g_projects.size()); i++){
@@ -1877,7 +1945,10 @@ static void draw_parts_panel(){
     ImGui::Spacing();
 
     if(ImGui::BeginTabBar("##proj_tabs")){
-        if(ImGui::BeginTabItem("Parts")){
+        // After a jump from Find Part Number, force the Parts tab to the front
+        ImGuiTabItemFlags parts_flags = g_jump_to_parts ? ImGuiTabItemFlags_SetSelected : 0;
+        g_jump_to_parts = false;
+        if(ImGui::BeginTabItem("Parts", nullptr, parts_flags)){
             draw_parts_tab(proj);
             ImGui::EndTabItem();
         }
@@ -2064,6 +2135,11 @@ static void draw_parts_tab(Project& proj){
                 g_sel_part    = (g_sel_part == i) ? -1 : i;
                 g_sel_part_id = (g_sel_part < 0)  ? -1 : proj.parts[i].id;
             }
+            // Just jumped here from Find Part Number: bring this row into view
+            if(row_sel && g_scroll_to_part){
+                ImGui::SetScrollHereY(0.5f);
+                g_scroll_to_part = false;
+            }
             if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0) && has_link)
                 open_url(pt.url);
             if(has_link){
@@ -2240,6 +2316,108 @@ static void select_project_by_id(int id){
         if(g_projects[k].id == id){ g_sel_project = k; g_sel_project_id = id; break; }
 }
 
+// ─── Find Part Number window ─────────────────────────────────────────────────
+// Type all or part of a part number; every project is searched as you type.
+// Click a result to jump to that project with the part selected.
+static void draw_find_pn_modal(){
+    if(!begin_modal("Find Part Number", {860, 430})) return;
+
+    ImGui::PushStyleColor(ImGuiCol_Text, COL_ACCENT);
+    ImGui::TextUnformatted("FIND PART NUMBER");
+    ImGui::PopStyleColor();
+    ImGui::Separator(); ImGui::Spacing();
+
+    // Search box (gets the keyboard focus when the window opens)
+    if(g_find_pn_focus){ ImGui::SetKeyboardFocusHere(); g_find_pn_focus = false; }
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##find_pn", "Part number, or part of one (e.g. 2596, rak46, esp32-s3)",
+                             g_find_pn, sizeof(g_find_pn));
+    ImGui::Spacing();
+
+    std::vector<PnMatch> hits = find_parts_by_pn(g_find_pn);
+
+    // One-line summary: how many parts matched and in how many projects
+    ImGui::PushStyleColor(ImGuiCol_Text, COL_TEXT_DIM);
+    if(trim_str(g_find_pn).empty()){
+        ImGui::TextUnformatted("Searches part numbers in every project. Case and dashes don't matter.");
+    } else if(hits.empty()){
+        ImGui::TextUnformatted("No part numbers match.");
+    } else {
+        std::set<int> projs;
+        for(auto& h : hits) projs.insert(h.proj);
+        ImGui::Text("%d match%s in %d project%s. Click one to open it.",
+                    (int)hits.size(), hits.size() == 1 ? "" : "es",
+                    (int)projs.size(), projs.size() == 1 ? "" : "s");
+    }
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+
+    // Results table: which part, and which project (and section) it lives in
+    bool jumped = false;
+    float table_h = ImGui::GetContentRegionAvail().y - 40;
+    ImGuiTableFlags tf = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                         ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
+                         ImGuiTableFlags_SizingFixedFit;
+    if(!hits.empty() && ImGui::BeginTable("##pn_hits", 6, tf, {0, table_h})){
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Part #",    0, 140);
+        ImGui::TableSetupColumn("Part Name", 0, 170);
+        ImGui::TableSetupColumn("Project",   ImGuiTableColumnFlags_WidthStretch, 0);
+        ImGui::TableSetupColumn("Section",   0, 120);
+        ImGui::TableSetupColumn("Qty",       0, 35);
+        ImGui::TableSetupColumn("Status",    0, 75);
+        ImGui::TableHeadersRow();
+
+        for(int h = 0; h < (int)hits.size() && !jumped; h++){
+            const Project& pr = g_projects[hits[h].proj];
+            const Part&    pt = pr.parts[hits[h].part];
+            ImGui::TableNextRow();
+
+            // Col 0 — part number; the row-wide selectable lives here
+            ImGui::TableSetColumnIndex(0);
+            ImGui::PushStyleColor(ImGuiCol_Text, COL_ACCENT);
+            std::string lbl = pt.part_number + "##pnhit" + std::to_string(h);
+            bool clicked = ImGui::Selectable(lbl.c_str(), false,
+                                             ImGuiSelectableFlags_SpanAllColumns);
+            ImGui::PopStyleColor();
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Open %s", pr.name.c_str());
+
+            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(pt.name.c_str());
+            ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(pr.name.c_str());
+            ImGui::TableSetColumnIndex(3);
+            ImGui::PushStyleColor(ImGuiCol_Text, COL_TEXT_DIM);
+            ImGui::TextUnformatted(pt.section.empty() ? "-" : pt.section.c_str());
+            ImGui::PopStyleColor();
+            ImGui::TableSetColumnIndex(4); ImGui::Text("%d", pt.quantity);
+            ImGui::TableSetColumnIndex(5);
+            ImGui::PushStyleColor(ImGuiCol_Text, statusColor(pt.status));
+            ImGui::TextUnformatted(STATUS_LABELS[pt.status]);
+            ImGui::PopStyleColor();
+
+            if(clicked){
+                // Jump: select the project and the part, clear the in-project filter
+                // so the row is visible, show the Parts tab and scroll to the row.
+                g_sel_project    = hits[h].proj;
+                g_sel_project_id = pr.id;
+                g_sel_part       = hits[h].part;
+                g_sel_part_id    = pt.id;
+                g_search[0]      = '\0';
+                g_jump_to_parts  = true;
+                g_scroll_to_part = true;
+                jumped = true;
+            }
+        }
+        ImGui::EndTable();
+    } else if(hits.empty()){
+        ImGui::Dummy({0, table_h});   // keep the Close button in the same place
+    }
+
+    ImGui::Spacing();
+    if(ImGui::Button("Close", {80, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape) || jumped)
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 static void draw_import_md_modal(){
     if(begin_modal("Import from Markdown", {540, 0})){
         ImGui::PushStyleColor(ImGuiCol_Text, COL_ACCENT);
@@ -2396,6 +2574,7 @@ static void draw_modals(){
     if(g_show_del_note)     { ImGui::OpenPopup("Delete Note?");    g_show_del_note     = false; }
     if(g_show_attach)       { ImGui::OpenPopup("Attach File");     g_show_attach       = false; }
     if(g_show_del_att)      { ImGui::OpenPopup("Remove File?");    g_show_del_att      = false; }
+    if(g_show_find_pn)      { ImGui::OpenPopup("Find Part Number"); g_show_find_pn     = false; }
 
     // ── Add Project ──
     if(begin_modal("Add Project")){
@@ -2756,7 +2935,7 @@ static void draw_modals(){
             "Bill of Materials tracker built with Dear ImGui + SQLite3.\n"
             "All changes save automatically to the database above.\n"
             "Double-click any part row to open its URL in your browser.\n"
-            "Keyboard: Ctrl+N  New Project");
+            "Keyboard: Ctrl+N  New Project,  Ctrl+F  Find Part Number");
         ImGui::PopStyleColor();
         ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
         push_accent_style();
@@ -2823,14 +3002,21 @@ static void apply_theme(){
 // ─── main ────────────────────────────────────────────────────────────────────
 int main(int argc, char** argv){
     bool headless = false;
+    bool find_mode = false;          // --find-pn: search part numbers and print the results
+    std::string find_query;
     std::vector<std::string> cli_files;
     for(int i = 1; i < argc; i++){
         std::string a = argv[i];
         if(a == "--import")                  headless = true;
+        else if(a == "--find-pn"){
+            find_mode = true;
+            if(i + 1 < argc) find_query = argv[++i];
+        }
         else if(a == "-h" || a == "--help"){
             printf("BOM Tracker v%s\n"
                    "Usage: bom-tracker [file.md ...]          open the app, importing any Markdown BOMs first\n"
-                   "       bom-tracker --import file.md ...   import Markdown BOMs without opening a window\n",
+                   "       bom-tracker --import file.md ...   import Markdown BOMs without opening a window\n"
+                   "       bom-tracker --find-pn TEXT         list parts whose part number contains TEXT\n",
                    APP_VERSION);
             return 0;
         }
@@ -2839,6 +3025,21 @@ int main(int argc, char** argv){
 
     db_init();
     db_load();
+
+    // --find-pn: print every matching part (tab-separated) and quit without a window
+    if(find_mode){
+        if(trim_str(find_query).empty()){ fprintf(stderr, "bom-tracker --find-pn: no part number given\n"); return 2; }
+        std::vector<PnMatch> hits = find_parts_by_pn(find_query);
+        for(auto& h : hits){
+            const Project& pr = g_projects[h.proj];
+            const Part&    pt = pr.parts[h.part];
+            printf("%s\t%s\t%s\t%s\tqty %d\t%s\n", pt.part_number.c_str(), pt.name.c_str(),
+                   pr.name.c_str(), pt.section.empty() ? "-" : pt.section.c_str(),
+                   pt.quantity, STATUS_LABELS[pt.status]);
+        }
+        fprintf(stderr, "%d match%s\n", (int)hits.size(), hits.size() == 1 ? "" : "es");
+        return hits.empty() ? 1 : 0;
+    }
 
     // Markdown files given on the command line: create / sync the project(s)
     std::string pending_status;
@@ -2947,6 +3148,9 @@ int main(int argc, char** argv){
             memset(g_proj_desc, 0, sizeof(g_proj_desc));
             g_show_add_project = true;
         }
+        // Ctrl+F: search every project by part number (ignored while a dialog is open)
+        if(ctrl && ImGui::IsKeyPressed(ImGuiKey_F) &&
+           !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) open_find_pn();
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
@@ -2973,6 +3177,7 @@ int main(int argc, char** argv){
                     memset(g_proj_desc, 0, sizeof(g_proj_desc));
                     g_show_add_project = true;
                 }
+                if(ImGui::MenuItem("Find Part Number...", "Ctrl+F")) open_find_pn();
                 if(ImGui::MenuItem("Import from Markdown...")){
                     memset(g_import_path, 0, sizeof(g_import_path));
                     g_import_result   = ImportResult{};
@@ -3048,6 +3253,7 @@ int main(int argc, char** argv){
         // All modals live outside any child/menu context
         draw_modals();
         draw_import_md_modal();
+        draw_find_pn_modal();
 
         ImGui::End();
 
