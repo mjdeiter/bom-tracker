@@ -16,8 +16,9 @@ Data: `~/.local/share/bom-tracker/bom.db` (no schema change in 1.8.0).
   letters-and-digits-only fallback. Click a result to jump to the project/part.
   Code: `pn_compact()`, `find_parts_by_pn()`, `draw_find_pn_modal()`, `open_find_pn()`.
 - New CLI: `bom-tracker --find-pn TEXT` (headless; exit 0 = matches, 1 = none, 2 = no text).
-- Web/phone page (`bom_web.py` 1.2.0) does NOT have the cross-project search yet; its search
-  box still filters only the open project.
+- Web/phone page (`bom_web.py` 1.3.0): **Find #** tab does the same cross-project search in the
+  browser (JS `findPN()`, `renderFind()`, `jump()` in PAGE). bom-web.service restarted 2026-12-13
+  and serving 1.3.0. Sync/API unchanged from 1.2.0.
 
 ## Machines
 - ELITEBOOK: source ~/Projects/bom-tracker (git, GitHub mjdeiter/bom-tracker).
@@ -27,6 +28,8 @@ Data: `~/.local/share/bom-tracker/bom.db` (no schema change in 1.8.0).
 
 ## Testing notes
 - Search logic is shared by the window and `--find-pn`, so the CLI tests it headlessly.
+- Phone page checked with headless Brave (DevTools protocol script) against a spare server on
+  127.0.0.1 with a db copy: search, no-match, and tap-to-jump with highlight.
 - Window checked on a virtual screen (xvfb-run + a throwaway test build with a
   preset query and a scripted click), against a copy of the db under a fake HOME.
 

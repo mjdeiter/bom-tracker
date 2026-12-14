@@ -22,7 +22,7 @@ Usage:
 import argparse, base64, json, mimetypes, os, sqlite3, sys, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 DEF_DB = os.path.expanduser("~/.local/share/bom-tracker/bom.db")
 NOW = "CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)"
 ms = lambda: int(time.time() * 1000)
@@ -363,10 +363,10 @@ dialog input,dialog select,dialog textarea{width:100%}.g{display:flex;gap:.5rem}
 #n_body{font:.85rem ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto}
 .att{display:flex;align-items:center;gap:.5rem;margin-top:.5rem;flex-wrap:wrap}.att img{max-width:100%;max-height:14rem;border-radius:8px;border:1px solid var(--bd);display:block}
 .att a{font-size:1rem;padding:0;word-break:break-all}.att small{color:var(--dim)}.att button{padding:.2rem .5rem;color:#e05555}
-.att .th{flex-basis:100%}#n_pend{color:var(--dim);font-size:.85rem;margin-top:.3rem;white-space:pre-wrap}
+.att .th{flex-basis:100%}.hl{background:#3a300c;transition:background .6s}#n_pend{color:var(--dim);font-size:.85rem;margin-top:.3rem;white-space:pre-wrap}
 </style></head><body><header><div><select id=proj onchange="cur=+this.value;localStorage.p=cur;render()"></select>
 <button onclick=newproj()>+</button></div>
-<div class=tabs><button id=t_parts onclick="tab('parts')">Parts</button><button id=t_notes onclick="tab('notes')">Notes</button></div>
+<div class=tabs><button id=t_parts onclick="tab('parts')">Parts</button><button id=t_notes onclick="tab('notes')">Notes</button><button id=t_find onclick="tab('find')">Find #</button></div>
 <input id=q type=search placeholder=Search oninput=render()><div id=stats></div></header>
 <main id=list></main><button id=add onclick=addnew()>+ Part</button>
 <dialog id=dlg><label>Name<input id=f_name></label><div class=g><label>Part #<input id=f_part_number></label><label>Vendor<input id=f_vendor></label></div>
@@ -385,26 +385,42 @@ const KINDS=__KINDS__,MAXF=__MAXF__,KC={"Shop Note":"#f2a626",Blueprint:"#599be6
 const INL=["image/png","image/jpeg","image/gif","image/webp"];
 const $=id=>document.getElementById(id),e=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fsz=n=>n<1024?n+" B":n<1048576?Math.round(n/1024)+" KB":(n/1048576).toFixed(1)+" MB";
-let D={projects:[],parts:[],notes:[],files:[]},cur=+localStorage.p||0,eid=0,nid=0,pend=[],view=localStorage.v==="notes"?"notes":"parts";
+let D={projects:[],parts:[],notes:[],files:[]},cur=+localStorage.p||0,eid=0,nid=0,pend=[],view=["notes","find"].includes(localStorage.v)?localStorage.v:"parts";
 async function api(p,b){const r=await fetch(p,b&&{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});return r.json()}
 async function load(){D=await api("/api/data");if(!D.projects.some(p=>p.id==cur))cur=D.projects[0]?.id||0;render()}
 function tab(v){view=v;localStorage.v=v;render()}
 function render(){
  $("proj").innerHTML=D.projects.map(p=>`<option value=${p.id} ${p.id==cur?"selected":""}>${e(p.name)}</option>`).join("");
- $("t_parts").className=view=="parts"?"on":"";$("t_notes").className=view=="notes"?"on":"";
- $("add").textContent=view=="parts"?"+ Part":"+ Note";
- view=="parts"?renderParts():renderNotes()}
+ $("t_parts").className=view=="parts"?"on":"";$("t_notes").className=view=="notes"?"on":"";$("t_find").className=view=="find"?"on":"";
+ $("add").textContent=view=="parts"?"+ Part":"+ Note";$("add").style.display=view=="find"?"none":"";
+ // the search box doubles as the part number box on the Find # tab
+ $("q").placeholder=view=="find"?"Part number, any project":"Search";
+ view=="parts"?renderParts():view=="notes"?renderNotes():renderFind()}
 function renderParts(){
  const q=$("q").value.toLowerCase(),all=D.parts.filter(x=>x.project_id==cur),L=all.filter(x=>!q||[x.name,x.part_number,x.vendor,x.notes,x.section].join(" ").toLowerCase().includes(q));
  $("stats").textContent=`${all.filter(x=>x.status==3).length}/${all.length} installed · $${all.reduce((s,x)=>s+x.quantity*x.unit_price,0).toFixed(2)}`;
  let h="",sec=null;
  for(const x of L){if(x.section!==sec){sec=x.section;h+=`<h3>${e(sec||"Parts")}</h3>`}
-  h+=`<div class=row><button class=pill style="background:${C[x.status]}" onclick=cyc(${x.id})>${S[x.status]}</button><div class=m onclick=edit(${x.id})><b>${e(x.name)}</b><small>${e([x.part_number,x.vendor].filter(Boolean).join(" · "))}${x.quantity>1||x.unit_price?` ×${x.quantity} @ $${x.unit_price.toFixed(2)}`:""}</small>${x.notes?`<small class=n>${e(x.notes)}</small>`:""}</div>${/^https?:/i.test(x.url)?`<a href="${e(x.url)}" target=_blank rel=noopener>↗</a>`:""}</div>`}
+  h+=`<div class=row id=p${x.id}><button class=pill style="background:${C[x.status]}" onclick=cyc(${x.id})>${S[x.status]}</button><div class=m onclick=edit(${x.id})><b>${e(x.name)}</b><small>${e([x.part_number,x.vendor].filter(Boolean).join(" · "))}${x.quantity>1||x.unit_price?` ×${x.quantity} @ $${x.unit_price.toFixed(2)}`:""}</small>${x.notes?`<small class=n>${e(x.notes)}</small>`:""}</div>${/^https?:/i.test(x.url)?`<a href="${e(x.url)}" target=_blank rel=noopener>↗</a>`:""}</div>`}
  $("list").innerHTML=h||"<p class=empty>No parts</p>"}
 function renderNotes(){
  const q=$("q").value.toLowerCase(),all=D.notes.filter(n=>n.project_id==cur),L=all.filter(n=>!q||[n.title,n.kind,n.body].join(" ").toLowerCase().includes(q)),nf=n=>D.files.filter(f=>f.note_id==n);
  $("stats").textContent=`${all.length} note${all.length==1?"":"s"} · ${all.reduce((s,n)=>s+nf(n.id).length,0)} file(s)`;
  $("list").innerHTML=L.map(n=>{const k=nf(n.id).length;return `<div class=row onclick=editn(${n.id})><span class=pill style="background:${KC[n.kind]||"#8c9199"}">${e(n.kind)}</span><div class=m><b>${e(n.title)}</b>${n.body?`<small class="n cl">${e(n.body)}</small>`:""}${k?`<small>📎 ${k} file${k>1?"s":""}</small>`:""}</div></div>`}).join("")||"<p class=empty>No notes</p>"}
+// ── Find #: search part numbers in every project ──
+// Same rules as the desktop app: partial, any case, and spaces/dashes/dots are
+// ignored as a fallback ("lm 2596" finds LM2596). Exact matches are listed first.
+const cmp=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+function findPN(q){const ql=q.trim().toLowerCase(),qc=cmp(q);if(!ql)return[];
+ const pl=x=>String(x.part_number||"").trim().toLowerCase(),ex=x=>pl(x)==ql||(qc&&cmp(x.part_number)==qc);
+ const H=D.parts.filter(x=>x.part_number&&(pl(x).includes(ql)||(qc&&cmp(x.part_number).includes(qc))));
+ return [...H.filter(ex),...H.filter(x=>!ex(x))]}
+function renderFind(){const q=$("q").value,L=findPN(q),pname=id=>(D.projects.find(p=>p.id==id)||{}).name||"?";
+ $("stats").textContent=!q.trim()?"Type a part number to search every project":`${L.length} match${L.length==1?"":"es"} in ${new Set(L.map(x=>x.project_id)).size} project(s). Tap one to open it.`;
+ $("list").innerHTML=L.map(x=>`<div class=row onclick=jump(${x.id})><span class=pill style="background:${C[x.status]}">${S[x.status]}</span><div class=m><b>${e(x.part_number)}</b><small>${e(x.name)} ×${x.quantity}</small><small>${e(pname(x.project_id))}${x.section?" · "+e(x.section):""}</small></div></div>`).join("")||(q.trim()?"<p class=empty>No part numbers match</p>":"")}
+// Tapping a result opens its project on the Parts tab and scrolls to the part, briefly highlighted
+function jump(id){const x=D.parts.find(p=>p.id==id);if(!x)return;cur=x.project_id;localStorage.p=cur;$("q").value="";tab("parts");
+ const r=$("p"+id);if(r){r.scrollIntoView({block:"center"});r.classList.add("hl");setTimeout(()=>r.classList.remove("hl"),2500)}}
 function addnew(){view=="parts"?edit(0):editn(0)}
 function edit(id){const x=id?D.parts.find(p=>p.id==id):{name:"",part_number:"",vendor:"",url:"",quantity:1,unit_price:0,section:"",status:0,notes:""};eid=id;F.forEach(k=>$("f_"+k).value=x[k]);$("del").style.display=id?"":"none";
  $("secs").innerHTML=[...new Set(D.parts.filter(p=>p.project_id==cur).map(p=>p.section).filter(Boolean))].map(s=>`<option value="${e(s)}">`).join("");$("dlg").showModal()}

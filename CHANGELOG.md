@@ -2,6 +2,8 @@
 
 ## [1.8.0] - 2026-12-13
 
+Pairs with `bom_web.py` 1.3.0.
+
 ### Added
 - **Find Part Number** — search part numbers across every project at once. Open it with
   `Ctrl+F`, the **Find Part #** button under **+ New Project**, or **Project → Find Part
@@ -10,6 +12,9 @@
   the part number, part name, project, section, quantity and status, with exact matches
   first. Click a result to open that project with the part selected and scrolled into view.
 - `bom-tracker --find-pn TEXT` prints matching parts (tab-separated) without opening a window.
+- **Phone page** (`bom_web.py` 1.3.0) — new **Find #** tab with the same part number search
+  across all projects; tap a result to open its project with the part highlighted. Page-only
+  change: sync and the API are unchanged, so other machines don't need the update to keep syncing.
 
 ## [1.7.0] - 2026-10-07
 

@@ -21,6 +21,13 @@ A single stdlib-only Python file that adds a phone-friendly web UI to BOM Tracke
   syncs only when something changed (plus a full sync every 60 s as a safety net), so an edit on
   one machine reaches the others in a few seconds.
 
+## Find a part number
+
+The phone page's **Find #** tab searches part numbers in every project, with the same rules as
+the desktop app's Find Part Number (partial, any case, spaces and dashes ignored). Each result
+shows the project and section; tap one to open that project with the part highlighted.
+It works on the data the page already has, so no server change or new API was needed.
+
 ## Notes and attachments
 
 Each project can hold notes (title, type, plain text) and files attached to them: photos, PDFs,
