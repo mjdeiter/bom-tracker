@@ -1,6 +1,6 @@
 # BOM Tracker — Project State
 
-_Last updated: 2026-12-14 (v1.10.0)_
+_Last updated: 2026-12-14 (v1.11.0)_
 
 ## What it is
 Desktop Bill of Materials tracker: Dear ImGui + GLFW + SQLite3, C++17, single file
@@ -11,7 +11,15 @@ ELITEBOOK, Tailscale 100.64.0.2:8787) and also does sync.
 Data: `~/.local/share/bom-tracker/bom.db`. 1.9.0 adds a `purchases` table (backup taken first:
 `backups/bom-20261214-pre-purchases.db`).
 
-## Current version: 1.10.0
+## Current version: 1.11.0
+- Projects column is clickable (Matt's ask): `PurchaseUse::hits` holds {project_id, part_id, label};
+  one hit jumps straight away, several open a popup menu. The jump (in `draw_purchases_modal`, after
+  EndTable) sets the selection, clears the filter, switches to Parts, scrolls and closes the window.
+  Column 0's span-all Selectable has `AllowOverlap` so the cell gets the click.
+- `bom_web.py` 1.7.0: `usedIn()` returns [{n, id}] (first matching part per project); names are links
+  calling `jump(id)` with stopPropagation so the row's open-order click doesn't fire.
+
+## Previous: 1.10.0
 - Purchases window: Option column replaced by **Projects** (Matt's ask, 2026-12-14). Option data is
   kept in the db, shown in the item tooltip, searchable, and copyable from the right-click menu.
 - Matching: `match_purchases_to_projects()` runs at the end of `db_load()` and fills

@@ -28,7 +28,7 @@ Usage:
 import argparse, base64, json, mimetypes, os, sqlite3, sys, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 DEF_DB = os.path.expanduser("~/.local/share/bom-tracker/bom.db")
 NOW = "CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)"
 ms = lambda: int(time.time() * 1000)
@@ -424,7 +424,7 @@ select{flex:1;min-width:0}#q{width:100%;margin-top:.5rem}#stats{color:var(--dim)
 .tabs{margin-top:.5rem}.tabs button{flex:1}.tabs .on{background:var(--ac);color:#111;border-color:var(--ac);font-weight:600}
 h3{margin:1rem .8rem .3rem;color:var(--ac);font-size:.8rem;text-transform:uppercase;letter-spacing:.05em}
 .row{display:flex;align-items:center;gap:.6rem;padding:.6rem .8rem;border-bottom:1px solid var(--bd)}
-.m{flex:1;min-width:0}.m b{display:block}.m small{display:block;color:var(--dim)}.m small.use{color:var(--ac)}.n{white-space:pre-wrap}
+.m{flex:1;min-width:0}.m b{display:block}.m small{display:block;color:var(--dim)}.m small.use{color:var(--ac)}.use a{color:var(--ac);text-decoration:underline;cursor:pointer}.n{white-space:pre-wrap}
 .cl{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .pill{border:0;color:#111;font-weight:600;font-size:.75rem;padding:.4rem .5rem;min-width:4.6rem;border-radius:99px}
 span.pill{display:inline-block;text-align:center}
@@ -505,16 +505,18 @@ const isMW=t=>{if(t.length<4||t=="esp32"||!/[a-z]/.test(t)||!/\d/.test(t))return
 const mwords=s=>{const w=String(s||"").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean),o=new Set();w.forEach((x,i)=>{if(isMW(x))o.add(x);if(i+1<w.length&&isMW(x+w[i+1]))o.add(x+w[i+1])});return o};
 let UD=null,UC=new Map();
 function usedIn(b){if(UD!==D){UD=D;UC=new Map();const pn=Object.fromEntries(D.projects.map(p=>[p.id,p.name]));
-  const K=D.parts.map(x=>{let c=cmp(x.part_number);if(c.length<4||c=="various")c="";return{proj:pn[x.project_id],c,w:mwords(x.part_number+" "+x.name)}}).filter(k=>k.proj&&(k.c||k.w.size));
-  (D.purchases||[]).forEach(p=>{const t=p.item_name+" "+p.variant,tc=cmp(t),tw=mwords(t),S=new Set();
-   K.forEach(k=>{if((k.c&&tc.includes(k.c))||[...k.w].some(w=>tw.has(w)))S.add(k.proj)});UC.set(p.id,[...S].sort())})}
+  const K=D.parts.map(x=>{let c=cmp(x.part_number);if(c.length<4||c=="various")c="";return{proj:pn[x.project_id],id:x.id,c,w:mwords(x.part_number+" "+x.name)}}).filter(k=>k.proj&&(k.c||k.w.size));
+  /* each purchase -> [{n: project name, id: first matching part in it}], A to Z */
+  (D.purchases||[]).forEach(p=>{const t=p.item_name+" "+p.variant,tc=cmp(t),tw=mwords(t),S=new Map();
+   K.forEach(k=>{if(!S.has(k.proj)&&((k.c&&tc.includes(k.c))||[...k.w].some(w=>tw.has(w))))S.set(k.proj,k.id)});
+   UC.set(p.id,[...S].map(([n,id])=>({n,id})).sort((a,b)=>a.n<b.n?-1:1))})}
  return UC.get(b.id)||[]}
 function findBuy(q){const W=q.trim().toLowerCase().split(/\s+/).filter(Boolean),qc=cmp(q);if(!W.length)return D.purchases||[];
  return (D.purchases||[]).filter(x=>{const t=[x.item_name,x.variant,x.order_no].join(" ").toLowerCase();
   return W.every(w=>t.includes(w))||(qc.length>=3&&cmp(t).includes(qc))})}
 const money=(v,c)=>!c||c=="USD"?"$"+v.toFixed(2):v.toFixed(2)+" "+c;
 // One purchase row; tapping it opens the order on AliExpress (plain order numbers only)
-const buyRow=x=>`<div class=row${/^\d+$/.test(x.order_no)?` onclick="window.open('https://www.aliexpress.com/p/order/detail.html?orderId=${x.order_no}','_blank')"`:""}><span class=pill style="background:#8c9199">×${x.quantity}</span><div class=m><b>${e(x.item_name)}</b>${(u=>u.length?`<small class=use>Used in: ${e(u.join(", "))}</small>`:`<small>Not used in a project</small>`)(usedIn(x))}<small>${e(x.order_date)} · ${money(x.order_total,x.currency)}${x.item_count>1?` for ${x.item_count} items`:""}${x.variant?` · ${e(x.variant)}`:""} · #${e(x.order_no)}</small></div></div>`;
+const buyRow=x=>`<div class=row${/^\d+$/.test(x.order_no)?` onclick="window.open('https://www.aliexpress.com/p/order/detail.html?orderId=${x.order_no}','_blank')"`:""}><span class=pill style="background:#8c9199">×${x.quantity}</span><div class=m><b>${e(x.item_name)}</b>${(u=>u.length?`<small class=use>Used in: ${u.map(y=>`<a onclick="event.stopPropagation();jump(${y.id})">${e(y.n)}</a>`).join(", ")}</small>`:`<small>Not used in a project</small>`)(usedIn(x))}<small>${e(x.order_date)} · ${money(x.order_total,x.currency)}${x.item_count>1?` for ${x.item_count} items`:""}${x.variant?` · ${e(x.variant)}`:""} · #${e(x.order_no)}</small></div></div>`;
 function renderBuy(){const q=$("q").value,L=findBuy(q),n=new Set(L.map(x=>x.order_no)).size;
  $("stats").textContent=!(D.purchases||[]).length?"No purchases yet":`${L.length} item${L.length==1?"":"s"} from ${n} order${n==1?"":"s"}${q.trim()?" match":""}. Tap one to open the order.`;
  $("list").innerHTML=L.map(buyRow).join("")||(q.trim()?"<p class=empty>Nothing you've bought matches</p>":"")}

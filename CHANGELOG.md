@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.11.0] - 2026-12-14
+
+Pairs with `bom_web.py` 1.7.0.
+
+### Added
+- **Purchases** window: click a project name in the **Projects** column to open the matching part.
+  One match opens straight away; several show a small menu ("Project: part") to pick from. The
+  window closes and the part is selected on the Parts tab.
+- **Phone page** (`bom_web.py` 1.7.0): each project name after "Used in:" on the **Bought** tab is a
+  link that opens that part on the Parts tab (tapping elsewhere on the row still opens the order).
+
 ## [1.10.0] - 2026-12-14
 
 Pairs with `bom_web.py` 1.6.0.

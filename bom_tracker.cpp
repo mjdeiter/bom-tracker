@@ -25,7 +25,7 @@
 #include <iomanip>
 #include <fstream>
 
-static const char* APP_VERSION = "1.10.0";
+static const char* APP_VERSION = "1.11.0";
 #ifndef BUILD_HASH
 #define BUILD_HASH "dev"
 #endif
@@ -1002,6 +1002,8 @@ static std::set<std::string> model_words(const std::string& text){
 struct PurchaseUse {
     std::vector<std::string> projects;   // project names, A to Z
     std::string detail;                  // "Project: part name" lines, for the tooltip
+    struct Hit { int project_id; int part_id; std::string label; };   // label = "Project: part name"
+    std::vector<Hit> hits;               // every matching part, so a click can open it
 };
 static std::vector<PurchaseUse> g_purchase_uses;   // same order as g_purchases
 
@@ -1030,9 +1032,13 @@ static void match_purchases_to_projects(){
             if(!hit) continue;
             projs.insert(k.proj->name);
             detail += k.proj->name + ": " + k.part->name + "\n";
+            g_purchase_uses[i].hits.push_back({k.proj->id, k.part->id, k.proj->name + ": " + k.part->name});
         }
         g_purchase_uses[i].projects.assign(projs.begin(), projs.end());
         g_purchase_uses[i].detail = detail;
+        // list the parts A to Z by "Project: part" so the click menu reads in order
+        auto& h = g_purchase_uses[i].hits;
+        std::sort(h.begin(), h.end(), [](const PurchaseUse::Hit& a, const PurchaseUse::Hit& b){ return a.label < b.label; });
     }
 }
 
@@ -2697,6 +2703,7 @@ static void draw_purchases_modal(){
         ImGui::TableSetupColumn("Order #",     0, 140);
         ImGui::TableHeadersRow();
 
+        PurchaseUse::Hit jump_to{-1, -1, ""};    // set when you pick a part in the Projects column
         ImGuiListClipper clip;                    // only draw the rows that are on screen
         clip.Begin((int)rows.size());
         while(clip.Step()){
@@ -2706,7 +2713,8 @@ static void draw_purchases_modal(){
                 ImGui::TableSetColumnIndex(0);
                 std::string lbl = p.order_date + "##purch" + std::to_string(p.id);
                 ImGui::Selectable(lbl.c_str(), false,
-                                  ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick);
+                                  ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick |
+                                  ImGuiSelectableFlags_AllowOverlap);   // so the Projects cell can be clicked
                 if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                     open_url(order_page_url(p));
                 // Hover: full name, plus the option you picked (it's no longer a column)
@@ -2725,11 +2733,31 @@ static void draw_purchases_modal(){
                 ImGui::TableSetColumnIndex(2);
                 std::string used_in = purchase_projects_text(rows[r]);
                 bool used = used_in != "-";
-                ImGui::PushStyleColor(ImGuiCol_Text, used ? COL_ACCENT : COL_TEXT_DIM);
-                ImGui::TextUnformatted(used_in.c_str());
-                ImGui::PopStyleColor();
-                if(used && ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Used by:\n%s", g_purchase_uses[rows[r]].detail.c_str());
+                if(!used){
+                    ImGui::PushStyleColor(ImGuiCol_Text, COL_TEXT_DIM);
+                    ImGui::TextUnformatted("-");
+                    ImGui::PopStyleColor();
+                } else {
+                    // Click: one matching part opens straight away; several show a menu to pick from
+                    const auto& hits = g_purchase_uses[rows[r]].hits;
+                    std::string menu_id = "##usedin" + std::to_string(p.id);
+                    ImGui::PushStyleColor(ImGuiCol_Text, COL_ACCENT);
+                    bool click = ImGui::Selectable((used_in + menu_id).c_str(), false);
+                    ImGui::PopStyleColor();
+                    if(ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s\n%s", hits.size() == 1 ? "Click to open this part:" : "Click to pick a part:",
+                                          g_purchase_uses[rows[r]].detail.c_str());
+                    if(click){
+                        if(hits.size() == 1) jump_to = hits[0];
+                        else ImGui::OpenPopup(menu_id.c_str());
+                    }
+                    if(ImGui::BeginPopup(menu_id.c_str())){
+                        ImGui::TextDisabled("Open the part in:");
+                        for(const auto& h : hits)
+                            if(ImGui::MenuItem(h.label.c_str())) jump_to = h;
+                        ImGui::EndPopup();
+                    }
+                }
                 ImGui::TableSetColumnIndex(3); ImGui::Text("%d", p.quantity);
                 ImGui::TableSetColumnIndex(4);
                 ImGui::TextUnformatted(format_money(p.order_total, p.currency).c_str());
@@ -2742,6 +2770,25 @@ static void draw_purchases_modal(){
             }
         }
         ImGui::EndTable();
+        // Open the picked part: select its project and the part, clear the parts filter so the
+        // row shows, switch to the Parts tab, scroll to it and close this window.
+        if(jump_to.part_id >= 0){
+            for(int pi = 0; pi < (int)g_projects.size(); pi++){
+                if(g_projects[pi].id != jump_to.project_id) continue;
+                const auto& parts = g_projects[pi].parts;
+                for(int ti = 0; ti < (int)parts.size(); ti++){
+                    if(parts[ti].id != jump_to.part_id) continue;
+                    g_sel_project    = pi;
+                    g_sel_project_id = jump_to.project_id;
+                    g_sel_part       = ti;
+                    g_sel_part_id    = jump_to.part_id;
+                    g_search[0]      = '\0';
+                    g_jump_to_parts  = true;
+                    g_scroll_to_part = true;
+                }
+            }
+            ImGui::CloseCurrentPopup();
+        }
     } else {
         ImGui::Dummy({0, table_h});   // keep the Close button in the same place
     }

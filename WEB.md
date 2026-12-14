@@ -33,7 +33,8 @@ It works on the data the page already has, so no server change or new API was ne
 The **Bought** tab lists items from your AliExpress order emails (filled on the ELITEBOOK by
 `purchases_import.py`), newest first, with the same search as the desktop app's Purchases
 window. Each item says which projects use it ("Used in: ..."), matched by model number the same
-way as the desktop app; the option is at the end of the date line. Tap one to open the order on
+way as the desktop app; tap a project name to open that part. The option is at the end of the
+date line. Tap one to open the order on
 AliExpress. The Find # tab also shows matching purchases
 under **Already bought**. Purchases sync to other machines like projects and notes.
 A machine that keeps its own projects (the Dell) can take just the purchases with

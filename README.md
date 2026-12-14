@@ -32,7 +32,7 @@ Also has a phone-friendly web UI and live sync between machines: see [WEB.md](WE
 - **Purchases** — everything you've bought on AliExpress, read from your order emails by
   `purchases_import.py` and searchable with `Ctrl+P`. Find Part Number shows matches as
   "Already bought". The **Projects** column shows which of your projects use each item,
-  matched by model number (hover for the part). From a terminal: `bom-tracker --find-purchase scd41`
+  matched by model number. Click a project to open the part. From a terminal: `bom-tracker --find-purchase scd41`
 - **One-click URLs** — double-click any part row (or use Open URL button) to open in browser
 - **Print BOM** — generates a print-ready HTML file for the selected project (notes included)
 - **Shop notes & blueprints** — a Notes tab per project for wiring, assembly and safety notes
