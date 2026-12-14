@@ -26,6 +26,10 @@ Pairs with `bom_web.py` 1.6.0.
 ### Fixed
 - `purchases_import.py` 1.1.1: some emails put AliExpress template text (`$item.skuNew`) where the
   option should be; it's now saved as blank, and the 12 rows that had it were cleaned up.
+- `purchases_import.py` 1.2.0: an order whose email shows only pictures now gets one line per
+  picture ("Unnamed item 1 of 2 (see order)") instead of one cut-off "Several items" line.
+  The 5 such orders so far were named by hand from their pictures; those names end in
+  "(from picture)" because they are a best guess.
 
 ### How the matching works
 - AliExpress emails don't say what a part is for, so items are matched by model number: a word

@@ -27,7 +27,7 @@ Item names come from the seller's listing text. They are stored as plain data an
 import argparse, datetime, email, email.policy, email.utils, html, imaplib, os, re, sqlite3, sys, time
 from html.parser import HTMLParser
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 DEF_DB = os.path.expanduser("~/.local/share/bom-tracker/bom.db")
 CFG = os.path.expanduser("~/.config/bom-tracker")
 SENDER = "transaction@notice.aliexpress.com"
@@ -111,8 +111,16 @@ MONEY = re.compile(r"(US\s*\$|\$|€|£|C\$|A\$)\s*([\d,]+(?:\.\d+)?)")
 CUR = {"$": "USD", "US $": "USD", "US$": "USD", "€": "EUR", "£": "GBP", "C$": "CAD", "A$": "AUD"}
 
 
+# Orders with several items only show a row of product pictures, no names. Each real picture is a
+# table cell with background="https://..." and this class; unused slots hold template text instead.
+PICTURE = re.compile(r'background="https://[^"]+"\s+class="EDM-ORDER-LOGISTICS-product-image')
+LAST_PICTURES = 0      # how many item pictures the last email had (set by parse_html)
+
+
 def parse_html(body):
     """Pull the items and the order total out of one confirmation email's HTML."""
+    global LAST_PICTURES
+    LAST_PICTURES = len(PICTURE.findall(body))
     p = RowParser(); p.feed(body); p.close()
     rows, items, total, cur = p.rows, [], 0.0, "USD"
     for i, cells in enumerate(rows):
@@ -231,12 +239,13 @@ def main():
         if not r: continue
         order, day, items, total, cur = r
         if not items:
-            # Orders with many items only show little pictures in the email, no names.
-            # Save one line for the whole order so it still shows up (by order number,
-            # date and total) and can be opened on AliExpress from the app.
+            # Orders with several items only show little pictures in the email, no names.
+            # Save one line per picture so the order still shows up (by order number, date
+            # and total); double-click it in the app to see the items on AliExpress.
             noitems += 1
-            items = [{"name": "Several items (AliExpress doesn't list their names in the email)",
-                      "variant": "", "qty": 1}]
+            k = max(1, LAST_PICTURES)
+            items = [{"name": f"Unnamed item {n} of {k} (see order)", "variant": "", "qty": 1}
+                     for n in range(1, k + 1)]
         orders += 1
         added += save(c, order, day, items, total, cur, a.dry_run)
     if not a.dry_run: c.commit()

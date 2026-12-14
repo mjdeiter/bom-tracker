@@ -40,6 +40,9 @@ Data: `~/.local/share/bom-tracker/bom.db`. 1.9.0 adds a `purchases` table (backu
   `ae-<order>-<n>`, so re-runs add nothing twice, and a purchase you delete stays deleted.
   Nightly: `bom-purchases.timer` (user unit, 2:30 AM, 14-day look-back). Log:
   `journalctl --user -u bom-purchases.service`. Imported 2026-12-14: 76 orders since 2025-10-13.
+  Picture-only orders (no names in the email): importer 1.2.0 saves "Unnamed item N of K (see order)"
+  rows. The 5 existing ones were renamed from their pictures, "(from picture)" (81 rows total,
+  backup backups/bom-20261214-pre-picture-names.db). Re-runs never overwrite a row (insert or ignore).
 - `bom_web.py` 1.4.0: purchases in `/api/data` and sync; **Bought** tab; Find # shows matches.
   1.5.0: `/api/purchases?since=` and the `pull-purchases` command (touches only the purchases
   table; used by the Dell). Upgraded machines do one full pull (state file gets "v": 2).
